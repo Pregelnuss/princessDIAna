@@ -1,0 +1,7 @@
+name: thermoraw
+channels:
+  - bioconda
+  - conda-forge
+  - defaults
+dependencies:
+  - thermorawfileparser = 1.4.5

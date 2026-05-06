@@ -1,0 +1,9 @@
+### This is the only file that needs to be changed when starting a new project.
+
+### INPUT DATA
+
+# directory where the raw data lies:
+data_dir: "resources/data"
+
+# directory where all intermediate and final results will be saved:
+results_dir: "results"

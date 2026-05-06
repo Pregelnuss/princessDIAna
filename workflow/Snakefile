@@ -1,0 +1,12 @@
+import os
+
+configfile: "config/config.yaml"
+
+SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
+
+rule all:
+	input:
+		expand(os.path.join(config["results_dir"], "mzml/{sample}.mzML"), sample=SAMPLES)
+
+
+include: "rules/preprocess.smk"
