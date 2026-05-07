@@ -1,2 +1,4 @@
 results/*
 *.raw
+.snakemake
+logs/*
