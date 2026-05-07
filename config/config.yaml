@@ -7,3 +7,26 @@ data_dir: "resources/data"
 
 # directory where all intermediate and final results will be saved:
 results_dir: "results"
+
+
+### DATABASES
+# ESKAPE species to be downloaded from UniProt, the list can be extended as wished:
+# short_key -> NCBI TaxID
+# check: https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi
+eskape_species:
+    efaecium: 1352          # Enterococcus faecium
+    saureus: 1280           # Staphylococcus aureus
+    kpneumoniae: 573        # Klebsiella pneumoniae
+    abaumannii: 470         # Acinetobacter baumannii
+    paeruginosa: 287        # Pseudomonas aeruginosa
+    enterobacter: 547       # Enterobacter(representative)
+
+# UniProt API:
+uniprot:
+  base_url: "https://rest.uniprot.org"
+  stream_endpoint: "/uniprotkb/stream"
+  format: "fasta"
+  reviewed_only: true
+  max_retries: 3
+  retry_delay: 10
+  timeout: 600  # 10 minutes for large downloads
