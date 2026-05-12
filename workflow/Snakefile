@@ -6,7 +6,9 @@ SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
 
 rule all:
 	input:
-		expand(os.path.join(config["results_dir"], "mzml/{sample}.mzML"), sample=SAMPLES)
+		expand(os.path.join(config["results_dir"], "mzml/{sample}.mzML"), sample=SAMPLES),
+		os.path.join(config["results_dir"], "dbs/final/final_db.fasta"),
 
 
-include: "rules/preprocess.smk"
+include: "rules/raw_conversion.smk"
+include: "rules/dbs.smk"

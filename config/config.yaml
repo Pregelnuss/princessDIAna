@@ -30,3 +30,11 @@ uniprot:
   max_retries: 3
   retry_delay: 10
   timeout: 600  # 10 minutes for large downloads
+
+# cRAP
+crap:
+    url: "ftp://ftp.thegpm.org/fasta/cRAP"
+
+# CARD
+card:
+  url: "https://card.mcmaster.ca/latest/data"
