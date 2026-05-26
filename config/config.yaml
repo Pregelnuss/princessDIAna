@@ -1,15 +1,20 @@
 ### This is the only file that needs to be changed when starting a new project.
+### Except maybe the Snakefile if only a part of the pipeline should be run (rule all changes)
 
+###
 ### INPUT DATA
+###
 
-# directory where the raw data lies:
+# Directory where the raw data lies:
 data_dir: "resources/data"
 
-# directory where all intermediate and final results will be saved:
+# Directory where all intermediate and final results will be saved:
 results_dir: "results"
 
-
+###
 ### DATABASES
+###
+
 # ESKAPE species to be downloaded from UniProt, the list can be extended as wished:
 # short_key -> NCBI TaxID
 # check: https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi
@@ -19,22 +24,21 @@ eskape_species:
     kpneumoniae: 573        # Klebsiella pneumoniae
     abaumannii: 470         # Acinetobacter baumannii
     paeruginosa: 287        # Pseudomonas aeruginosa
-    enterobacter: 547       # Enterobacter(representative)
-
-# UniProt API:
-uniprot:
-  base_url: "https://rest.uniprot.org"
-  stream_endpoint: "/uniprotkb/stream"
-  format: "fasta"
-  reviewed_only: true
-  max_retries: 3
-  retry_delay: 10
-  timeout: 600  # 10 minutes for large downloads
+    enterobacter: 550       # Enterobacter cloacae, 547 didn't have reviewed(?)
 
 # cRAP
 crap:
-    url: "ftp://ftp.thegpm.org/fasta/cRAP"
+    url: "ftp://ftp.thegpm.org/fasta/cRAP" 
+    prefix: "cRAP_"           # Appended to contaminant headers for easy filtering afterwards
+
+# UniProt 
+uniprot:
+  base_url: "https://rest.uniprot.org"
+  stream_endpoint: "/uniprotkb/stream"
+  reviewed_only: true       # "false" to download unreviewed (TrEMBL) too
 
 # CARD
 card:
   url: "https://card.mcmaster.ca/latest/data"
+  only_homolog_models: true # "false" to get everything (variants, over-expression etc.)
+  # "true" might be a better choice to reduce search space and exlude SNPs/wild type nucleotide sequences
