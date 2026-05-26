@@ -11,6 +11,10 @@ data_dir: "resources/data"
 # Directory where all intermediate and final results will be saved:
 results_dir: "results"
 
+# If a reference database already exists, name it as follows and put into the directory:
+# If there is none, it will be automatically downloaded, settings for that below (DATABASES)
+user_final_db: "resources/dbs/final_db.fasta"
+
 ###
 ### DATABASES
 ###
