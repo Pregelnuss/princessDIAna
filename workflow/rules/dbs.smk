@@ -1,126 +1,105 @@
-ESKAPE_KEYS = list(config["eskape_species"].keys())
+import os
 
-# UniProt DB
+# Is the final database provided by the user or should it be downloaded?
+def get_final_database(wildcards):
+    # Check if the file is in resources/dbs/ as stated in the config
+    if os.path.exists(config["user_final_db"]):
+        return config["user_final_db"]
+    # If missing, go to the pipeline's automated build output so that all rules to download will be run
+    return os.path.join(config["results_dir"], "dbs/final/automated_final_db.fasta")
+
+# Automated download of all databases and concatenation:
+# UniProt
 rule download_uniprot:
-	output:
-		fasta = os.path.join(config["results_dir"], "dbs/eskape/{species_key}.fasta")
-	params:
-		taxid = lambda wildcards: config["eskape_species"][wildcards.species_key],
-		url = lambda wildcards: (
-			f"{config['uniprot']['base_url']}"
-			f"{config['uniprot']['stream_endpoint']}?"
-			f"format={config['eskape_species'][wildcards.species_key]})"
-			f"query=(organism_id:{config['eskape_species'][wildcards.species_key]})"
-			f" AND (reviewed:true)"),
-		retries = config["uniprot"]["max_retries"],
-		retry_delay = config["uniprot"]["retry_delay"],
-		timeout = config["uniprot"]["timeout"]
-	log: "logs/download_uniprot/{species_key}.log"
-	shell:
-		"""
-		set -euo pipefail
-		mkdir -p $(dirname {output.fasta}) $(dirname {log})
-
-		echo "Downloading proteome for TaxID {params.taxid} ({wildcards.species_key})..." >&2
-
-		
-		curl -L -f --connect-timeout 30 --max-time {params.timeout} \
-             		--retry {params.retries} --retry-delay {params.retry_delay} \
-             		--retry-all-errors \
-             		"{params.url}" \
-             		-o {output.fasta} 2>> {log}
-		
-		if [ ! -s {output.fasta} ]; then
-            		echo "ERROR: Download failed or empty for {wildcards.species_key}" >&2
-            		cat {log} >&2
-            		exit 1
-        	fi
-
-		HEADER_COUNT=$(grep -c '^>' {output.fasta} || echo 0)
-        	echo "Downloaded {wildcards.species_key}: $HEADER_COUNT reviewed proteins" >> {log}
-        	"""
-
-### cRAP DB
-rule download_crap:
     output:
-        fasta = os.path.join(config["results_dir"], "dbs/crap/crap.fasta")
+        os.path.join(config["results_dir"], "dbs/eskape/{species_key}_downloaded.fasta")
     log:
-        "logs/crap_download.log"
+        "logs/download_uniprot/{species_key}.log"
     params:
-        url = config["crap"]["url"]
+        base_url=config["uniprot"]["base_url"],
+        endpoint=config["uniprot"]["stream_endpoint"],
+        taxid=lambda wildcards: config["eskape_species"][wildcards.species_key],
+        query_filter="%20AND%20(reviewed:true)" if config["uniprot"]["reviewed_only"] else ""
     shell:
         """
         set -euo pipefail
-        mkdir -p $(dirname {log})
+        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
         
-        curl -L -f --connect-timeout 30 --max-time 300 --retry 3 \
-             "{params.url}" -o {output.fasta} 2>> {log}
+        URL="{params.base_url}{params.endpoint}?format=fasta&query=(organism_id:{params.taxid}){params.query_filter}"
         
-        COUNT=$(grep -c '^>' {output.fasta})
-        echo "cRAP database downloaded: $COUNT contaminant sequences" > {log}
+        curl -L -f --connect-timeout 30 --max-time 600 --retry 3 \
+            "$URL" -o "{output}" 2> "{log}"
+            
+        if [ ! -s "{output}" ]; then
+            echo "ERROR: Download failed or file empty for {wildcards.species_key}" >&2
+            exit 1
+        fi
         """
+# bash strict mode, -f: hard failure if 404/500 error, -s: if file exists and size>0
 
-### CARD DB
+# cRAP
+rule process_crap:
+    output:
+        os.path.join(config["results_dir"], "dbs/crap/crap_processed.fasta")
+    log:
+        "logs/crap_processing.log"
+    params:
+        url="ftp://ftp.thegpm.org/fasta/cRAP/crap.fasta",
+        prefix=config["crap"]["prefix"]
+    shell:
+        """
+        set -euo pipefail
+        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
+        
+        TMP_CRAP=$(mktemp)
+        curl -L -f --connect-timeout 30 --max-time 300 --retry 3 \
+            "{params.url}" -o "$TMP_CRAP" 2> "{log}"
+            
+        awk -v p="{params.prefix}" '/^>/ {{print ">" p substr($0,2)}} !/^>/ {{print}}' "$TMP_CRAP" > "{output}"
+        rm -f "$TMP_CRAP"
+        """
+# uses /tmp to isolate raw file before processing and remove afterwards, match FASTA header lines with '/^>/ {{print ">" p substr($0,2)}}'
+# matches all lines not beginning with > and output without modifications: '!/^>/ {{print}}'
+
+
+# CARD
 rule download_card:
     output:
-        fasta = os.path.join(config["results_dir"], "dbs/card/card.fasta")
+        os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta")
     log:
         "logs/card_download.log"
     params:
-        url = "https://card.mcmaster.ca/latest/data",
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {log})
-               
-        # Download main database (CARD provides compressed TAR)
-        curl -L -f --connect-timeout 30 --max-time 600 --retry 3 \
-             "{params.url}" -o card_data.tar.gz 2>> {log}
-        
-        # Extract FASTA (CARD structure: card_data/protein_fasta_proteome.fasta)
-        tar -xzf card_data.tar.gz
-        find card_data -name "*.fasta" -exec mv {{}} {output.fasta} \;
-        
-        # Cleanup
-        rm -rf card_data card_data.tar.gz
-        
-        echo "CARD database downloaded" > {log}
-        """
-
-### complete DB (all DBs concatenated)
-rule build_complete_db:
-    input:
-        eskape = expand(os.path.join(config["results_dir"], "dbs/eskape/{key}.fasta"), key=ESKAPE_KEYS),
-        card = os.path.join(config["results_dir"], "dbs/card/card.fasta"),
-        crap = os.path.join(config["results_dir"], "dbs/crap/crap.fasta")
-    output:
-        db = os.path.join(config["results_dir"], "dbs/final/final_db.fasta"),
-        stats = os.path.join(config["results_dir"], "dbs/final/final_db_stats.tsv")
+        target_file="protein_fasta_protein_homolog_model.fasta" if config["card"]["only_homolog_models"] else "*.fasta"
     shell:
         r"""
         set -euo pipefail
-
-        # Concatenate all databases
-        cat {input.eskape} {input.card} {input.crap} > {output.db}
-
-        # Generate stats - reference each input explicitly (no bash variable interpolation)
-        echo -e "source\tprotein_count" > {output.stats}
+        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
         
-        # ESKAPE: sum counts across all species files
-        eskape_count=0
-        for f in {input.eskape}; do
-            eskape_count=$((eskape_count + $(grep -c '^>' "$f")))
-        done
-        echo -e "eskape\t$eskape_count" >> {output.stats}
+        curl -L -f --connect-timeout 30 --max-time 600 --retry 3 \
+            "{config[card][url]}" -o card_data.tar.bz2 2> "{log}"
+            
+        mkdir -p card_data_extracted
+        tar -xjf card_data.tar.bz2 -C card_data_extracted/
         
-        # CARD
-        card_count=$(grep -c '^>' {input.card})
-        echo -e "card\t$card_count" >> {output.stats}
-        
-        # cRAP
-        crap_count=$(grep -c '^>' {input.crap})
-        echo -e "crap\t$crap_count" >> {output.stats}
+        if [ "{config[card][only_homolog_models]}" = "True" ]; then
+            find card_data_extracted -name "{params.target_file}" -exec mv {{}} "{output}" \; 2>> "{log}"
+        else
+            find card_data_extracted -name "*.fasta" -exec cat {{}} + > "{output}" 2>> "{log}"
+        fi
+        rm -rf card_data_extracted card_data.tar.bz2
+        """
+# unpack archived database bundle, move into correct directory, cleanup temp
 
-        TOTAL=$(grep -c '^>' {output.db})
-        echo "Complete search DB: $TOTAL proteins" >&2
+# Concatenate all databases from above into sinlge fasta
+rule build_complete_db:
+    input:
+        eskape=expand(os.path.join(config["results_dir"], "dbs/eskape/{sp}_downloaded.fasta"), sp=config["eskape_species"].keys()),
+        crap=os.path.join(config["results_dir"], "dbs/crap/crap_processed.fasta"),
+        card=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta")
+    output:
+        os.path.join(config["results_dir"], "dbs/final/automated_final_db.fasta")
+    shell:
+        """
+        mkdir -p "$(dirname '{output}')"
+        cat {input.eskape} {input.crap} {input.card} > {output}
         """
