@@ -5,10 +5,12 @@ configfile: "config/config.yaml"
 
 #include: "rules/raw_conversion.smk"
 include: "rules/dbs.smk"
+include: "rules/diann.smk"
 
 SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
 
 rule all:
 	input:
 		#expand(os.path.join(config["results_dir"], "mzml/{sample}.mzML"), sample=SAMPLES),
-		get_final_database, # call function in dbs.smk
+		#get_final_database, # call function in dbs.smk
+		os.path.join(config["results_dir"], "library/spectral_library.speclib")

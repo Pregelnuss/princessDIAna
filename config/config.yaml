@@ -46,3 +46,19 @@ card:
   url: "https://card.mcmaster.ca/latest/data"
   only_homolog_models: true # "false" to get everything (variants, over-expression etc.)
   # "true" might be a better choice to reduce search space and exlude SNPs/wild type nucleotide sequences
+
+###
+### DIA-NN
+###
+
+diann:
+  # The exact filename pattern on GitHub, choose wanted release or keep this
+  # https://github.com/vdemichev/DiaNN/releases/tag/2.0
+  release_tag: "2.0"
+  zip_name: "DIA-NN-2.3.2-Academia-Linux.zip"
+  # Inside the zip is the following naming structure:
+  internal_folder: "diann-2.3.2"
+  binary_name: "diann-linux"
+
+  # Using DIA-NN:
+  # TODO additional parameters
