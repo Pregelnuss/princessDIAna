@@ -12,13 +12,13 @@ rule download_diann_binary:
     shell:
         """
         set -euo pipefail
-        mkdir -p bin logs/diann
+        mkdir -p "$(dirname '{output.bin}')" "$(dirname '{log}')"
         
         TMP_DIR=$(mktemp -d)
         URL="https://github.com/vdemichev/DiaNN/releases/download/{params.tag}/{params.zip_file}"
         
         curl -L -f "$URL" -o "$TMP_DIR/diann.zip" 2> "{log}"
-        unzip -o -d bin "$TMP_DIR/diann.zip" >> "{log}" 2>&1
+        unzip -o -d "{config[results_dir]}/bin" "$TMP_DIR/diann.zip" >> "{log}" 2>&1
         chmod +x "{output.bin}"
         
         rm -rf "$TMP_DIR"
@@ -52,4 +52,11 @@ rule generate_spectral_library:
             --temp "$LOCAL_TMP" > "{log}" 2>&1
             
         rm -rf "$LOCAL_TMP"
+
+	# Rename ouptut so it fits the scheme
+	if [ -f "{output.lib}.predicted.speclib" ]; then
+            mv "{output.lib}.predicted.speclib" "{output.lib}"
+        elif [ -f "results/library/spectral_library.predicted.speclib" ]; then
+            mv "results/library/spectral_library.predicted.speclib" "{output.lib}"
+        fi
         """
