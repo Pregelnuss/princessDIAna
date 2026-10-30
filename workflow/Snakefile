@@ -3,14 +3,35 @@ import os
 configfile: "config/config.yaml"
 
 
-#include: "rules/raw_conversion.smk"
+include: "rules/raw_conversion.smk"
 include: "rules/dbs.smk"
 include: "rules/diann.smk"
+include: "rules/validate_meta.smk"
+include: "rules/db_construction.smk"
+include: "rules/inference.smk"
+include: "rules/visualize_amr.smk"
 
 SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
 
+import json
+
+# Helper function to read TaxIDs once the JSON exists or at startup
+def get_taxids():
+    json_path = "results/metadata/grouped_by_taxid.json"
+    if os.path.exists(json_path):
+        with open(json_path) as f:
+            data = json.load(f)
+            return list(data.keys())
+    return []
+
 rule all:
 	input:
-		#expand(os.path.join(config["results_dir"], "mzml/{sample}.mzML"), sample=SAMPLES),
-		#get_final_database, # call function in dbs.smk
-		os.path.join(config["results_dir"], "library/spectral_library.speclib")
+		os.path.join(config["results_dir"], "visualizations/amr_family_heatmap.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_class_distribution.png"),
+		os.path.join(config["results_dir"], "visualizations/local_factor_graph.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_class_distribution_log.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_family_heatmap_clean.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_variants_per_species.csv"),
+		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_clean.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_heatmap_per_sample.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_per_sample.png")

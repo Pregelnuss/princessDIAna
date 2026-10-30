@@ -28,7 +28,18 @@ eskape_species:
     kpneumoniae: 573        # Klebsiella pneumoniae
     abaumannii: 470         # Acinetobacter baumannii
     paeruginosa: 287        # Pseudomonas aeruginosa
-    enterobacter: 550       # Enterobacter cloacae, 547 didn't have reviewed(?)
+    enterobactercloacae: 550       # Enterobacter cloacae, 547 didn't have reviewed(?)
+    citrobacter: 546
+    enterobacterhormae: 158836
+    enterobacterroggen: 1812935
+    ecoli: 562
+    kgrimontii: 2058152
+    koxytoca: 571
+    kquasi: 1463165
+    morganella: 582
+    proteus: 584
+    shigella: 624
+
 
 # cRAP
 crap:
