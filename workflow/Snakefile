@@ -3,28 +3,19 @@ import os
 configfile: "config/config.yaml"
 
 
+include: "rules/common.smk"
 include: "rules/raw_conversion.smk"
 include: "rules/dbs.smk"
+include: "rules/species_id.smk"
 include: "rules/diann.smk"
 include: "rules/validate_meta.smk"
 include: "rules/db_construction.smk"
 include: "rules/inference.smk"
 include: "rules/visualize_amr.smk"
 
-SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
-
-import json
-
-# Helper function to read TaxIDs once the JSON exists or at startup
-def get_taxids():
-    json_path = "results/metadata/grouped_by_taxid.json"
-    if os.path.exists(json_path):
-        with open(json_path) as f:
-            data = json.load(f)
-            return list(data.keys())
-    return []
 
 rule all:
+	default_target: True
 	input:
 		os.path.join(config["results_dir"], "visualizations/amr_family_heatmap.png"),
 		os.path.join(config["results_dir"], "visualizations/amr_class_distribution.png"),
@@ -34,4 +25,12 @@ rule all:
 		os.path.join(config["results_dir"], "visualizations/amr_variants_per_species.csv"),
 		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_clean.png"),
 		os.path.join(config["results_dir"], "visualizations/amr_heatmap_per_sample.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_per_sample.png")
+		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_per_sample.png"),
+		# Aim 1 results of all methods, unless the metadata TaxIDs are used instead
+		[] if USE_METADATA_FOR_AIM2 else os.path.join(config["results_dir"], "species_id/summary.tsv")
+
+
+# Aim 1 only: species identification of every sample, run with: snakemake --use-conda -c 8 species_id
+rule species_id:
+	input:
+		os.path.join(config["results_dir"], "species_id/summary.tsv")
