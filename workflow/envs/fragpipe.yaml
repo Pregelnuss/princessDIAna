@@ -1,0 +1,10 @@
+name: fragpipe
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - openjdk=17          # DIA-Umpire 2.2.8 does not start with newer Java versions
+  - philosopher=5.1.0
+  - python=3.11
+  - numpy               # msfragger_pep_split.py
+  - pandas
