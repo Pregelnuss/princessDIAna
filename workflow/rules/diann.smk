@@ -144,47 +144,6 @@ rule generate_spectral_library2:
         fi
         """
 
-import os
-import pandas as pd
-
-def get_sample_to_taxid_map():
-    # Primary path after metadata validation rule runs
-    tsv_path = os.path.join(config["results_dir"], "metadata/validated_metadata.tsv")
-    
-    # Fallback to raw metadata file during cold runs before validation executes
-    if not os.path.exists(tsv_path):
-        tsv_path = "resources/metadata/sample_metadata.tsv"
-        
-    if os.path.exists(tsv_path):
-        df = pd.read_csv(tsv_path, sep="\t")
-        
-        # Normalize column names (strip whitespace and convert to lowercase)
-        df.columns = [c.strip().lower() for c in df.columns]
-        
-        # Map matching columns: 'sample_id' and 'confirmed_taxid'
-        sample_col = next((c for c in df.columns if c in ["sample_id", "sample", "sampleid"]), None)
-        taxid_col = next((c for c in df.columns if c in ["confirmed_taxid", "taxid", "tax_id"]), None)
-
-        if sample_col and taxid_col:
-            # Strip potential file extensions (.raw, .mzML) from sample IDs
-            samples = df[sample_col].astype(str).str.strip().str.replace(r"\.(raw|mzML)$", "", regex=True)
-            taxids = df[taxid_col].astype(str).str.strip()
-            return dict(zip(samples, taxids))
-            
-    return {}
-
-def get_spectral_lib_for_sample(wildcards):
-    sample_taxid_map = get_sample_to_taxid_map()
-    taxid = sample_taxid_map.get(str(wildcards.sample))
-    
-    if not taxid:
-        raise ValueError(
-            f"No TaxID found for sample '{wildcards.sample}' in metadata. "
-            f"Parsed samples in map: {list(sample_taxid_map.keys())}"
-        )
-        
-    return os.path.join(config["results_dir"], f"library/spectral_library_{taxid}.speclib")
-
 
 rule run_dia_nn_search:
     input:

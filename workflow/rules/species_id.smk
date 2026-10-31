@@ -1,0 +1,372 @@
+import os
+from urllib.parse import quote
+
+# Aim 1: species identification with a FragPipe-style two-pass approach.
+# mzML -> (DIA-Umpire pseudo-MS/MS | direct MSFragger-DIA) -> MSFragger -> Philosopher -> dominant taxon.
+# The inferred TaxID feeds pass 2 (reference proteome + CARD + cRAP -> DIA-NN), see get_taxid() in common.smk.
+
+SPECIES_ID = os.path.join(RESULTS, "species_id")
+PASS1_TARGET = os.path.join(SPECIES_ID, f"db/pass1_{config['species_id']['pass1_db']}.fasta")
+PASS1_DB = os.path.join(SPECIES_ID, "db/pass1_decoy_contam.fasta")   # + decoys and contaminants
+DIAUMPIRE_JAR = os.path.join(RESULTS, "bin", f"DIA_Umpire_SE-{config['tools']['diaumpire_version']}.jar")
+PEP_SPLIT_SCRIPT = os.path.join(RESULTS, "bin", "msfragger_pep_split.py")
+TAXDUMP = os.path.join(RESULTS, "dbs/taxdump")
+
+wildcard_constraints:
+    method="diaumpire|msfragger_dia"
+
+
+def msfragger_jar(wildcards):
+    """Path to the user-provided MSFragger jar, checked only when a search is needed."""
+    jar = config["tools"]["msfragger_jar"]
+    if not os.path.exists(jar):
+        raise WorkflowError(
+            f"MSFragger jar '{jar}' not found. Download MSFragger (academic license) from "
+            "https://msfragger-upgrader.nesvilab.org/upgrader/ and set tools: msfragger_jar in the config."
+        )
+    return jar
+
+
+def pass1_queries():
+    """UniProtKB queries for the pass-1 database, one per TaxID."""
+    db = config["species_id"]["pass1_db"]
+    if db == "swissprot_bacteria":
+        extra = "(reviewed:true)"
+    elif db == "reference_proteomes":
+        extra = "(keyword:KW-1185)"
+    else:
+        raise WorkflowError(f"species_id: pass1_db must be swissprot_bacteria or reference_proteomes, not '{db}'.")
+    return [quote(f"(taxonomy_id:{t}) AND {extra}") for t in config["species_id"]["pass1_taxids"]]
+
+
+def msfragger_spectra(wildcards):
+    if wildcards.method == "diaumpire":
+        return expand(os.path.join(SPECIES_ID, "diaumpire/{sample}/{sample}_Q{q}.mzML"), sample=wildcards.sample, q=[1, 2, 3])
+    return [os.path.join(RESULTS, "mzml", f"{wildcards.sample}.mzML")]
+
+
+def msfragger_params(wildcards):
+    key = "msfragger_dda_params" if wildcards.method == "diaumpire" else "msfragger_dia_params"
+    return config["species_id"][key]
+
+
+###
+### Downloads
+###
+
+rule download_pass1_db:
+    output:
+        PASS1_TARGET
+    log:
+        "logs/species_id/download_pass1_db.log"
+    params:
+        base_url=config["uniprot"]["base_url"],
+        endpoint=config["uniprot"]["stream_endpoint"],
+        queries=pass1_queries()
+    shell:
+        """
+        set -euo pipefail
+        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
+        : > "{output}.tmp"
+
+        for QUERY in {params.queries}; do
+            curl -L -f --connect-timeout 30 --retry 3 \
+                "{params.base_url}{params.endpoint}?format=fasta&compressed=true&query=$QUERY" 2>> "{log}" \
+                | gunzip -c >> "{output}.tmp"
+        done
+
+        if [ ! -s "{output}.tmp" ]; then
+            echo "ERROR: pass-1 database download failed or is empty" >&2
+            exit 1
+        fi
+        mv "{output}.tmp" "{output}"
+        """
+# --max-time is left out on purpose, the reference proteome download can take hours
+
+
+# Target + decoy (rev_) + Philosopher contaminants (contam_), as FragPipe does it
+rule pass1_decoy_db:
+    input:
+        PASS1_TARGET
+    output:
+        PASS1_DB
+    log:
+        "logs/species_id/pass1_decoy_db.log"
+    conda:
+        "../envs/fragpipe.yaml"
+    params:
+        fasta=lambda wildcards, input: os.path.abspath(input[0]),
+        out=lambda wildcards, output: os.path.abspath(output[0]),
+    shell:
+        """
+        set -euo pipefail
+        LOG=$(realpath -m '{log}')    # absolute, the job cd's into its work directory
+        mkdir -p "$(dirname "$LOG")"
+        TMP_DIR=$(mktemp -d -p "$(dirname '{params.out}')")
+        cd "$TMP_DIR"
+
+        philosopher workspace --init --nocheck > "$LOG" 2>&1
+        philosopher database --custom "{params.fasta}" --contam >> "$LOG" 2>&1
+        mv ./*.fas "{params.out}"
+
+        cd - > /dev/null
+        rm -rf "$TMP_DIR"
+        """
+
+
+rule download_diaumpire:
+    output:
+        DIAUMPIRE_JAR
+    log:
+        "logs/species_id/download_diaumpire.log"
+    params:
+        version=config["tools"]["diaumpire_version"]
+    shell:
+        """
+        set -euo pipefail
+        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
+        curl -L -f --retry 3 -o "{output}" \
+            "https://github.com/Nesvilab/DIA-Umpire/releases/download/v{params.version}/DIA_Umpire_SE-{params.version}.jar" 2> "{log}"
+        """
+
+
+# FragPipe's script to search a database too large for memory in several parts
+rule download_msfragger_split_script:
+    output:
+        PEP_SPLIT_SCRIPT
+    log:
+        "logs/species_id/download_msfragger_split.log"
+    params:
+        version=config["tools"]["fragpipe_version"]
+    shell:
+        """
+        set -euo pipefail
+        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
+        curl -L -f --retry 3 -o "{output}" \
+            "https://raw.githubusercontent.com/Nesvilab/FragPipe/{params.version}/tools/msfragger_pep_split.py" 2> "{log}"
+        """
+
+
+# NCBI taxonomy, to sum up the OX= TaxIDs (often strains) at species level
+rule download_taxdump:
+    output:
+        nodes=os.path.join(TAXDUMP, "nodes.dmp"),
+        names=os.path.join(TAXDUMP, "names.dmp"),
+        merged=os.path.join(TAXDUMP, "merged.dmp")
+    log:
+        "logs/species_id/download_taxdump.log"
+    shell:
+        """
+        set -euo pipefail
+        OUT_DIR=$(dirname '{output.nodes}')
+        mkdir -p "$OUT_DIR" "$(dirname '{log}')"
+        curl -L -f --retry 3 "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz" 2> "{log}" \
+            | tar -xz -C "$OUT_DIR" nodes.dmp names.dmp merged.dmp
+        """
+
+
+###
+### Pass 1: search
+###
+
+# DIA -> pseudo-DDA. Writes {sample}_Q1-3.mzML (and .mgf) next to the input, so it runs on a symlink in its own directory.
+rule diaumpire_se:
+    input:
+        mzml=os.path.join(RESULTS, "mzml/{sample}.mzML"),
+        jar=DIAUMPIRE_JAR,
+        params=config["species_id"]["diaumpire_params"]
+    output:
+        expand(os.path.join(SPECIES_ID, "diaumpire/{{sample}}/{{sample}}_Q{q}.mzML"), q=[1, 2, 3])
+    log:
+        "logs/species_id/diaumpire_{sample}.log"
+    benchmark:
+        os.path.join(RESULTS, "benchmarks/species_id/diaumpire_{sample}.tsv")
+    conda:
+        "../envs/fragpipe.yaml"
+    threads: 8
+    params:
+        workdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"diaumpire/{wildcards.sample}")),
+        mzml=lambda wildcards, input: os.path.abspath(input.mzml),
+        jar=lambda wildcards, input: os.path.abspath(input.jar),
+        xmx=config["tools"]["java_xmx"]
+    shell:
+        """
+        set -euo pipefail
+        LOG=$(realpath -m '{log}')    # absolute, the job cd's into its work directory
+        mkdir -p "{params.workdir}" "$(dirname "$LOG")"
+        sed "s|__THREADS__|{threads}|" "{input.params}" > "{params.workdir}/diaumpire_se.params"
+        ln -sf "{params.mzml}" "{params.workdir}/{wildcards.sample}.mzML"
+        cd "{params.workdir}"
+
+        java -Xmx{params.xmx} -jar "{params.jar}" "{wildcards.sample}.mzML" diaumpire_se.params > "$LOG" 2>&1
+
+        # Only the pseudo-MS/MS spectra as mzML are needed, the rest (mgf copies, mzXML copy, index files, peaks) is large
+        rm -rf "{wildcards.sample}.mzXML" "{wildcards.sample}"_Peak "{wildcards.sample}".*FS \
+               "{wildcards.sample}".ScanClusterMapping_Q* "{wildcards.sample}"_*.ser "{wildcards.sample}.mzML" \
+               "{wildcards.sample}"_Q*.mgf
+        """
+
+
+# MSFragger writes the pepXML next to the spectra -> symlinks in a per-sample directory
+rule msfragger_search:
+    input:
+        spectra=msfragger_spectra,
+        fasta=PASS1_DB,
+        params=msfragger_params,
+        jar=msfragger_jar,
+        split_script=PEP_SPLIT_SCRIPT
+    output:
+        touch(os.path.join(SPECIES_ID, "{method}/{sample}/search/msfragger.done"))
+    log:
+        "logs/species_id/msfragger_{method}_{sample}.log"
+    benchmark:
+        os.path.join(RESULTS, "benchmarks/species_id/msfragger_{method}_{sample}.tsv")
+    conda:
+        "../envs/fragpipe.yaml"
+    threads: 8
+    params:
+        workdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"{wildcards.method}/{wildcards.sample}/search")),
+        spectra=lambda wildcards, input: " ".join(os.path.abspath(f) for f in input.spectra),
+        fasta=lambda wildcards, input: os.path.abspath(input.fasta),
+        jar=lambda wildcards, input: os.path.abspath(input.jar),
+        split_script=lambda wildcards, input: os.path.abspath(input.split_script),
+        # direct DIA search keeps the whole run in memory -> own heap and split settings
+        xmx=lambda wildcards: config["tools"]["msfragger_dia_xmx" if wildcards.method == "msfragger_dia" else "java_xmx"],
+        n_split=lambda wildcards: config["tools"]["msfragger_dia_db_split" if wildcards.method == "msfragger_dia" else "msfragger_db_split"],
+        license=f"--license {os.path.abspath(config['tools']['msfragger_license'])}" if config["tools"]["msfragger_license"] else ""
+    shell:
+        """
+        set -euo pipefail
+        LOG=$(realpath -m '{log}')    # absolute, the job cd's into its work directory
+        rm -rf "{params.workdir}"
+        mkdir -p "{params.workdir}" "$(dirname "$LOG")"
+        sed -e "s|__DATABASE__|{params.fasta}|" -e "s|__THREADS__|{threads}|" "{input.params}" > "{params.workdir}/fragger.params"
+
+        SPECTRA=""
+        for f in {params.spectra}; do
+            ln -s "$f" "{params.workdir}/$(basename "$f")"
+            SPECTRA="$SPECTRA $(basename "$f")"
+        done
+        cd "{params.workdir}"
+
+        if [ {params.n_split} -gt 1 ]; then
+            # The split script calibrates against the whole database in one index, which defeats the
+            # split and runs out of memory -> no mass calibration when the database is split
+            sed -i 's/^calibrate_mass = [12]/calibrate_mass = 0/' fragger.params
+            echo "Database split into {params.n_split} parts: calibrate_mass set to 0" > "$LOG"
+            python "{params.split_script}" {params.n_split} "java -Xmx{params.xmx} -jar" "{params.jar}" \
+                fragger.params $SPECTRA {params.license} >> "$LOG" 2>&1
+        else
+            java -Xmx{params.xmx} -jar "{params.jar}" {params.license} fragger.params $SPECTRA > "$LOG" 2>&1
+        fi
+
+        ls ./*.pepXML > /dev/null    # fail here if MSFragger wrote nothing
+        """
+
+
+# PeptideProphet -> ProteinProphet -> FDR filter -> report, in its own Philosopher workspace
+rule philosopher:
+    input:
+        search=os.path.join(SPECIES_ID, "{method}/{sample}/search/msfragger.done"),
+        fasta=PASS1_DB
+    output:
+        psm=os.path.join(SPECIES_ID, "{method}/{sample}/philosopher/psm.tsv"),
+        peptide=os.path.join(SPECIES_ID, "{method}/{sample}/philosopher/peptide.tsv"),
+        protein=os.path.join(SPECIES_ID, "{method}/{sample}/philosopher/protein.tsv")
+    log:
+        "logs/species_id/philosopher_{method}_{sample}.log"
+    benchmark:
+        os.path.join(RESULTS, "benchmarks/species_id/philosopher_{method}_{sample}.tsv")
+    conda:
+        "../envs/fragpipe.yaml"
+    threads: 4
+    params:
+        searchdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"{wildcards.method}/{wildcards.sample}/search")),
+        workdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"{wildcards.method}/{wildcards.sample}/philosopher")),
+        fasta=lambda wildcards, input: os.path.abspath(input.fasta),
+        peptideprophet=config["species_id"]["peptideprophet"],
+        proteinprophet=config["species_id"]["proteinprophet"],
+        filter=config["species_id"]["filter"]
+    shell:
+        """
+        set -euo pipefail
+        LOG=$(realpath -m '{log}')    # absolute, the job cd's into its work directory
+        mkdir -p "{params.workdir}" "$(dirname "$LOG")"
+        cd "{params.workdir}"
+        rm -rf .meta ./*.pepXML ./*.pep.xml ./*.prot.xml
+        ln -s "{params.searchdir}"/*.pepXML .
+
+        philosopher workspace --init --nocheck > "$LOG" 2>&1
+        philosopher database --annotate "{params.fasta}" --prefix rev_ >> "$LOG" 2>&1
+        philosopher peptideprophet {params.peptideprophet} --decoy rev_ --database "{params.fasta}" \
+            ./*.pepXML >> "$LOG" 2>&1
+        philosopher proteinprophet {params.proteinprophet} --output combined ./interact-*.pep.xml >> "$LOG" 2>&1
+        philosopher filter {params.filter} --tag rev_ --pepxml . --protxml combined.prot.xml >> "$LOG" 2>&1
+        philosopher report >> "$LOG" 2>&1
+        philosopher workspace --clean --nocheck >> "$LOG" 2>&1
+        """
+
+
+###
+### Taxon inference
+###
+
+# Checkpoint: the TaxID is only known after this ran, get_taxid() in common.smk reads it
+checkpoint infer_taxon:
+    input:
+        peptide=os.path.join(SPECIES_ID, "{method}/{sample}/philosopher/peptide.tsv"),
+        fasta=PASS1_TARGET,   # proteins not in here are Philosopher's contaminants
+        nodes=os.path.join(TAXDUMP, "nodes.dmp"),
+        names=os.path.join(TAXDUMP, "names.dmp"),
+        merged=os.path.join(TAXDUMP, "merged.dmp")
+    output:
+        taxa=os.path.join(SPECIES_ID, "{method}/{sample}/taxa.tsv"),
+        taxon=os.path.join(SPECIES_ID, "{method}/{sample}/taxon.tsv")
+    log:
+        "logs/species_id/infer_taxon_{method}_{sample}.log"
+    conda:
+        "../envs/fragpipe.yaml"
+    params:
+        rank=config["species_id"]["rank"],
+        min_specific_peptides=config["species_id"]["min_specific_peptides"],
+        min_fraction=config["species_id"]["min_fraction"]
+    script:
+        "../scripts/infer_taxon.py"
+
+
+# Overview over all samples and methods, compared with the metadata if there is any
+rule species_id_summary:
+    input:
+        taxa=expand(os.path.join(SPECIES_ID, "{method}/{sample}/taxon.tsv"), method=SPECIES_ID_METHODS, sample=SAMPLES),
+        nodes=os.path.join(TAXDUMP, "nodes.dmp"),
+        names=os.path.join(TAXDUMP, "names.dmp"),
+        merged=os.path.join(TAXDUMP, "merged.dmp")
+    output:
+        os.path.join(SPECIES_ID, "summary.tsv")
+    log:
+        "logs/species_id/summary.log"
+    conda:
+        "../envs/fragpipe.yaml"
+    params:
+        metadata=METADATA_TAXIDS,
+        aim2_method=AIM2_METHOD
+    script:
+        "../scripts/summarize_species_id.py"
+
+
+###
+### Pass 2: fetch the proteome of the identified taxon
+###
+
+rule fetch_reference_proteome:
+    output:
+        os.path.join(RESULTS, "dbs/uniprot_{taxid}.fasta")
+    log:
+        "logs/species_id/fetch_reference_proteome_{taxid}.log"
+    conda:
+        "../envs/fragpipe.yaml"
+    params:
+        base_url=config["uniprot"]["base_url"],
+        max_proteomes=config["species_id"]["max_reference_proteomes"]
+    script:
+        "../scripts/fetch_reference_proteome.py"
