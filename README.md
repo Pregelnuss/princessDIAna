@@ -10,3 +10,14 @@ Run with: snakemake --use-conda -c 8
 
 Help with installation:
 1) Snakemake
+2) getting the raw data, for this project run with bash: 
+curl -s https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/03/PXD056051/   | grep -oP 'href="\K[^"]+\.raw(?=")'   | head -n 5   | while read -r file; do       aria2c -x 16 -s 16 --max-tries=50 "https://ftp.pride.ebi.ac.uk/pride/data/archive/2026/03/PXD056051/$file";     done
+
+
+Download MSFragger via https://msfragger-upgrader.nesvilab.org/upgrader/
+and place it in /resources/msfragger.
+Set tools: msfragger_jar in the config to the .jar (Java, Philosopher and DIA-Umpire are installed by the pipeline).
+
+Species identification (Aim 1) only: snakemake --use-conda -c 8 species_id
+Results: results/species_id/summary.tsv (one row per sample and method, compared with the metadata if given)
+and results/species_id/{method}/{sample}/taxa.tsv (all taxa found in a sample).

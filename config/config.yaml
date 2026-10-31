@@ -15,6 +15,14 @@ results_dir: "results"
 # If there is none, it will be automatically downloaded, settings for that below (DATABASES)
 user_final_db: "resources/dbs/final_db.fasta"
 
+# Sample metadata (TSV with the columns Sample_ID and Confirmed_TaxID), optional.
+# file: "" -> no metadata, the species is always identified by Aim 1 (SPECIES IDENTIFICATION below)
+# use_for_aim2: true  -> the metadata TaxIDs are used directly for the targeted search, Aim 1 is skipped
+# use_for_aim2: false -> the metadata is only used to check the Aim 1 results (species_id/summary.tsv)
+metadata:
+  file: "resources/metadata/sample_metadata.tsv"
+  use_for_aim2: false
+
 ###
 ### DATABASES
 ###
@@ -73,3 +81,70 @@ diann:
 
   # Using DIA-NN:
   # TODO additional parameters
+
+###
+### SPECIES IDENTIFICATION (Aim 1, two-pass FragPipe approach)
+###
+# Pass 1: DIA data is turned into DDA-like data and searched with MSFragger against a broad bacterial
+# database, Philosopher does the FDR filtering, and the dominant taxon is taken from the OX= TaxIDs of the
+# identified peptides. Pass 2: the reference proteome of that taxon is fetched from UniProt and, together
+# with CARD and cRAP, used for the DIA-NN library.
+
+species_id:
+  # How the DIA data is searched:
+  #   "diaumpire"     -> DIA-Umpire SE builds pseudo-MS/MS spectra (Q1-Q3), MSFragger searches them in DDA mode
+  #   "msfragger_dia" -> MSFragger searches the DIA mzML directly (data_type = 1)
+  #   "both"          -> run both (for comparison), aim2_source decides which one is used for pass 2
+  dia_to_dda: "both"
+  aim2_source: "diaumpire"
+
+  # Pass-1 database:
+  #   "swissprot_bacteria"  -> reviewed UniProt entries of the TaxIDs below
+  #   "reference_proteomes" -> all UniProt entries that belong to a reference proteome (keyword KW-1185)
+  #                            of the TaxIDs below. Sizes (UniProt 2026): TaxID 2 (all bacteria) ~74 million
+  #                            proteins, 1224 (Pseudomonadota) ~28 million -> narrow the TaxIDs down, e.g. to
+  #                            the genera of interest; Swiss-Prot bacteria is ~340,000 proteins.
+  pass1_db: "swissprot_bacteria"
+  pass1_taxids: [2]   # 2 = Bacteria
+
+  # Taxon calling:
+  rank: "species"               # taxonomic rank the OX= TaxIDs are summarised at
+  min_specific_peptides: 5      # min. peptides unique to the top taxon to call it confidently
+  min_fraction: 0.5             # min. share of all taxon-specific peptides that belong to the top taxon
+
+  # Parameter templates. __DATABASE__ and __THREADS__ are filled in by the pipeline.
+  diaumpire_params: "config/diaumpire_se.params"
+  msfragger_dda_params: "config/msfragger_dda.params"   # used on the DIA-Umpire pseudo-spectra
+  msfragger_dia_params: "config/msfragger_dia.params"   # used on the mzML directly
+
+  # Philosopher options (FragPipe defaults, but PeptideProphet instead of Percolator)
+  peptideprophet: "--decoyprobs --ppm --accmass --nonparam --expectscore"
+  proteinprophet: "--maxppmdiff 2000000 --minprob 0.5"
+  filter: "--picked --prot 0.01 --psm 0.01 --pep 0.01"
+
+  # Pass 2: how many UniProt reference proteomes of the identified taxon are downloaded, most complete
+  # (BUSCO) and then largest first. A species often has several (E. coli: 9 strains), 0 = all of them.
+  max_reference_proteomes: 1
+
+tools:
+  # MSFragger cannot be downloaded automatically (academic license). Download it from
+  # https://msfragger-upgrader.nesvilab.org/upgrader/ , unpack it into resources/msfragger and
+  # adjust the version in the path below.
+  msfragger_jar: "resources/msfragger/MSFragger-4.4.1/MSFragger-4.4.1.jar"
+  msfragger_license: ""      # path to a license key file, only if your MSFragger version needs one
+  # Split the database into N parts so the fragment index fits into memory (1 = no split).
+  # With 7 GB RAM and Swiss-Prot bacteria, 8 or more parts are needed.
+  # A split search runs without mass calibration (calibrate_mass = 0), FragPipe's split script would
+  # calibrate against the whole database at once and run out of memory.
+  msfragger_db_split: 8
+  # Max. Java heap for MSFragger and DIA-Umpire, keep below the available RAM. MSFragger 4.4.1 refuses to
+  # start below ~6G ("Insufficient memory!") even for tiny databases; with 8 parts it really uses ~3.2 GB.
+  java_xmx: "6G"
+  # The direct DIA search (dia_to_dda: msfragger_dia) keeps the whole DIA run in memory: MSFragger 4.4.1
+  # refuses to start below ~10G, and the real use is ~5-6.5 GB even for a tiny database. The heap may be
+  # set above the physical RAM, what matters is the real use, so the database is split into more parts.
+  msfragger_dia_xmx: "10G"
+  msfragger_dia_db_split: 16
+
+  diaumpire_version: "2.2.8"    # https://github.com/Nesvilab/DIA-Umpire/releases
+  fragpipe_version: "24.0"      # only used to download msfragger_pep_split.py from the FragPipe repository
