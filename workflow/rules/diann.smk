@@ -9,6 +9,8 @@ rule download_diann_binary:
         tag=config["diann"]["release_tag"],
         zip_file=config["diann"]["zip_name"],
         folder=config["diann"]["internal_folder"]
+    conda:
+        "../envs/diann.yaml"
     shell:
         """
         set -euo pipefail
@@ -110,12 +112,18 @@ rule generate_spectral_library2:
         os.path.join(config["results_dir"], "logs/diann/library_generation_{taxid}.log")
     benchmark:
         os.path.join(config["results_dir"], "benchmarks/diann/library_generation_{taxid}.tsv")
+    conda:
+        "../envs/diann.yaml"
     threads: 8
+    params:
+        extra=config["diann"]["library_args"]
     shell:
         """
         set -euo pipefail
+        export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${{LD_LIBRARY_PATH:-}}"   # libgomp from the env
         
-        LOCAL_TMP="{config[results_dir]}/diann_tmp"
+        # one temp dir per TaxID, libraries of different species can be built in parallel
+        LOCAL_TMP="{config[results_dir]}/diann_tmp_lib_{wildcards.taxid}"
         mkdir -p "$(dirname '{output.lib}')" "$(dirname '{log}')" "$LOCAL_TMP"
         
         {input.diann_executable} \\
@@ -123,6 +131,7 @@ rule generate_spectral_library2:
             --lib "" \\
             --fasta-search \\
             --predictor \\
+            {params.extra} \\
             --threads {threads} \\
             --out-lib "{output.lib}" \\
             --temp "$LOCAL_TMP" > "{log}" 2>&1
@@ -157,10 +166,13 @@ rule run_dia_nn_search:
         os.path.join(config["results_dir"], "logs/diann/search_{sample}.log")
     benchmark:
         os.path.join(config["results_dir"], "benchmarks/diann/search_{sample}.tsv")
+    conda:
+        "../envs/diann.yaml"
     threads: 8
     shell:
         r"""
         set -euo pipefail
+        export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${{LD_LIBRARY_PATH:-}}"   # libgomp from the env
         
         # Use a sample-specific temp directory to prevent collisions in parallel runs
         LOCAL_TMP="{config[results_dir]}/diann_tmp_{wildcards.sample}"

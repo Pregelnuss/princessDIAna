@@ -4,6 +4,8 @@ from Bio import SeqIO
 import re
 import sys
 
+from protein_ids import accession
+
 def parse_card_annotations(card_fasta_path, log_file=None):
     def log_msg(msg):
         if log_file:
@@ -47,17 +49,27 @@ def parse_card_annotations(card_fasta_path, log_file=None):
                 'Species': species,
                 'Full_Description': header
             }
-            
-        # Debug log
-        if 'ADB28892.1' in card_annotations:
-            log_msg(f"DEBUG SUCCESS: Found ADB28892.1 -> {card_annotations['ADB28892.1']}")
-        else:
-            log_msg("DEBUG FAIL: ADB28892.1 not found in parsed CARD annotations.")
-            
+
+        log_msg(f"Parsed {len(card_annotations)} CARD proteins")
+
     except Exception as e:
         log_msg(f"Warning: Could not parse CARD annotations: {e}")
     
     return card_annotations
+
+
+def parse_aro_index(aro_index_path):
+    """CARD's curated annotation per protein accession: AMR gene family, drug class, mechanism."""
+    aro = pd.read_csv(aro_index_path, sep='\t', dtype=str)
+    aro = aro.rename(columns={
+        'Protein Accession': 'Accession',
+        'AMR Gene Family': 'AMR_Family',
+        'Drug Class': 'Drug_Class',
+        'Resistance Mechanism': 'Resistance_Mechanism',
+        'CARD Short Name': 'CARD_Short_Name'
+    })
+    cols = ['Accession', 'AMR_Family', 'Drug_Class', 'Resistance_Mechanism', 'CARD_Short_Name']
+    return aro[cols].drop_duplicates('Accession')
 
 
 def parse_protein_descriptions(fasta_path, log_file=None):
@@ -70,7 +82,7 @@ def parse_protein_descriptions(fasta_path, log_file=None):
     
     try:
         for record in SeqIO.parse(fasta_path, "fasta"):
-            protein_info[record.id] = {
+            protein_info[accession(record.id)] = {
                 'Protein_Name': record.description,
                 'Sequence_Length': len(record.seq)
             }
@@ -90,7 +102,7 @@ def identify_proteotypic_peptides(edges_df):
 
 
 def generate_final_amr_report(posteriors_path, edges_path, diann_report_path, 
-                              fasta_path, card_db_path, sample_id, 
+                              fasta_path, card_db_path, aro_index_path, sample_id, 
                               output_path, summary_path, log_path):
     """Generate a comprehensive, analysis-ready AMR report."""
     with open(log_path, 'w') as log:
@@ -151,28 +163,26 @@ def generate_final_amr_report(posteriors_path, edges_path, diann_report_path,
             ])
             
             log.write(f"Created CARD dataframe with {len(card_df)} rows\n")
-            log.write(f"Sample Protein_IDs in CARD df: {card_df['Protein_ID'].head(10).tolist()}\n")
-            
-            # Check for OXA-72 before merge
-            if 'ADB28892.1' in card_df['Protein_ID'].values:
-                log.write("DEBUG: ADB28892.1 is in CARD dataframe before merge\n")
-            else:
-                log.write("DEBUG: ADB28892.1 is NOT in CARD dataframe before merge\n")
-            
-            final_df = final_df.merge(card_df, on='Protein_ID', how='left')
-            
-            # Check if OXA-72 got the annotation after merge
-            oxa72_check = final_df[final_df['Protein_ID'] == 'ADB28892.1']
-            if not oxa72_check.empty:
-                log.write(f"\nDEBUG: After merge, OXA-72 row:\n")
-                log.write(f"  ARO_ID: {oxa72_check['ARO_ID'].values[0]}\n")
-                log.write(f"  Gene_Name: {oxa72_check['Gene_Name'].values[0]}\n")
-            
+
+            # DIA-NN reports accessions, the FASTA/CARD keys are accessions too; normalise anyway
+            # in case full headers (sp|P0A7V0|RS2_ECOLI) come through
+            final_df['Accession'] = final_df['Protein_ID'].map(accession)
+            card_df = card_df.rename(columns={'Protein_ID': 'Accession'})
+            final_df = final_df.merge(card_df, on='Accession', how='left')
+
+            # CARD's curated family, drug class and mechanism (instead of guessing from the gene name)
+            aro_df = parse_aro_index(aro_index_path)
+            final_df = final_df.merge(aro_df, on='Accession', how='left')
+            n_card = final_df['ARO_ID'].notna().sum()
+            log.write(f"{n_card} proteins matched CARD, "
+                      f"{final_df.loc[final_df['ARO_ID'].notna(), 'AMR_Family'].notna().sum()} of them with an AMR gene family\n")
+
             # Add protein descriptions
             info_df = pd.DataFrame([
-                {'Protein_ID': k, **v} for k, v in protein_info.items()
+                {'Accession': k, **v} for k, v in protein_info.items()
             ])
-            final_df = final_df.merge(info_df, on='Protein_ID', how='left')
+            final_df = final_df.merge(info_df, on='Accession', how='left')
+            log.write(f"{final_df['Protein_Name'].notna().sum()} / {len(final_df)} proteins matched a FASTA header\n")
             
             # 7. Add derived metrics
             log.write("\nCalculating derived metrics...\n")
@@ -197,7 +207,8 @@ def generate_final_amr_report(posteriors_path, edges_path, diann_report_path,
             
             # 9. Select columns
             output_columns = [
-                'Sample_ID', 'Protein_ID', 'Protein_Name', 'Gene_Name', 'ARO_ID',
+                'Sample_ID', 'Protein_ID', 'Group_ID', 'Group_Size', 'Protein_Name', 'Gene_Name', 'ARO_ID',
+                'AMR_Family', 'Drug_Class', 'Resistance_Mechanism', 'CARD_Short_Name',
                 'Species', 'Posterior_Probability', 'Confidence_Category',
                 'Evidence_Score', 'Is_AMR_Candidate', 'Total_Peptides', 
                 'Proteotypic_Peptides', 'Mean_PEP', 'Mean_Intensity', 'Total_Intensity',
@@ -266,6 +277,7 @@ if __name__ == "__main__":
         diann_report_path=snakemake.input.diann_report,
         fasta_path=snakemake.input.fasta,
         card_db_path=snakemake.input.card_db,
+        aro_index_path=snakemake.input.aro_index,
         sample_id=snakemake.wildcards.sample,
         output_path=snakemake.output.final_report,
         summary_path=snakemake.output.summary,

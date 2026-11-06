@@ -16,6 +16,17 @@ wildcard_constraints:
     method="diaumpire|msfragger_dia"
 
 
+def java_mem_mb(xmx):
+    """Memory to request for a Java job from its heap setting ("10G -XX:+UseSerialGC" -> 10G + 25%)."""
+    heap = xmx.split()[0].upper()
+    gb = float(heap[:-1]) / (1024 if heap.endswith("M") else 1) if heap[-1] in "GM" else float(heap) / 1024**3
+    return int(gb * 1024 * 1.25)
+
+
+def msfragger_xmx(wildcards):
+    return config["tools"]["msfragger_dia_xmx" if wildcards.method == "msfragger_dia" else "java_xmx"]
+
+
 def msfragger_jar(wildcards):
     """Path to the user-provided MSFragger jar, checked only when a search is needed."""
     jar = config["tools"]["msfragger_jar"]
@@ -184,6 +195,8 @@ rule diaumpire_se:
     conda:
         "../envs/fragpipe.yaml"
     threads: 8
+    resources:
+        mem_mb=java_mem_mb(config["tools"]["java_xmx"])   # SLURM request follows the Java heap
     params:
         workdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"diaumpire/{wildcards.sample}")),
         mzml=lambda wildcards, input: os.path.abspath(input.mzml),
@@ -224,6 +237,8 @@ rule msfragger_search:
     conda:
         "../envs/fragpipe.yaml"
     threads: 8
+    resources:
+        mem_mb=lambda wildcards: java_mem_mb(msfragger_xmx(wildcards))   # SLURM request follows the Java heap
     params:
         workdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"{wildcards.method}/{wildcards.sample}/search")),
         spectra=lambda wildcards, input: " ".join(os.path.abspath(f) for f in input.spectra),
@@ -231,7 +246,7 @@ rule msfragger_search:
         jar=lambda wildcards, input: os.path.abspath(input.jar),
         split_script=lambda wildcards, input: os.path.abspath(input.split_script),
         # direct DIA search keeps the whole run in memory -> own heap and split settings
-        xmx=lambda wildcards: config["tools"]["msfragger_dia_xmx" if wildcards.method == "msfragger_dia" else "java_xmx"],
+        xmx=msfragger_xmx,
         n_split=lambda wildcards: config["tools"]["msfragger_dia_db_split" if wildcards.method == "msfragger_dia" else "msfragger_db_split"],
         license=f"--license {os.path.abspath(config['tools']['msfragger_license'])}" if config["tools"]["msfragger_license"] else ""
     shell:

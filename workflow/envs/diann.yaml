@@ -1,0 +1,6 @@
+name: diann
+channels:
+  - conda-forge
+dependencies:
+  - unzip      # unpack the DIA-NN release
+  - libgomp    # OpenMP runtime the DIA-NN Linux binary links against

@@ -1,8 +1,55 @@
 import pandas as pd
 import sys
 import os
+from collections import defaultdict
 
-def build_bipartite_graph(report_path, fasta_path, output_path, sample_id, log_path):
+from protein_ids import accession
+
+
+def read_fasta(fasta_path):
+    """(header ID, sequence) of every FASTA record."""
+    rid, seq = None, []
+    with open(fasta_path) as f:
+        for line in f:
+            if line.startswith('>'):
+                if rid is not None:
+                    yield rid, ''.join(seq)
+                rid, seq = line[1:].split()[0] if line[1:].split() else '', []
+            else:
+                seq.append(line.strip())
+    if rid is not None:
+        yield rid, ''.join(seq)
+
+
+def tryptic(seq, start, length):
+    """Peptide at seq[start:start + length] is cleaved after K/R (or at the protein N-term, also after Met excision)."""
+    before = start == 0 or (start == 1 and seq[0] == 'M') or seq[start - 1] in 'KR'
+    after = start + length == len(seq) or seq[start + length - 1] in 'KR'
+    return before and after
+
+
+def remap_proteins(peptides, fasta_path, known_ids, table, k=7):
+    """
+    {normalised peptide: protein IDs}: every protein whose sequence contains the peptide at a tryptic site
+    once mass-equivalent residues are made identical (table, e.g. I -> L, N -> D, Q -> E). DIA-NN's
+    Protein.Ids treat KLLTGELLTIASR and KLLTGELLTLASR as different peptides, although MS cannot tell them
+    apart, which makes single isoforms look uniquely identified. IDs as DIA-NN writes them (known_ids).
+    """
+    index = defaultdict(list)
+    for pep in peptides:
+        index[pep[:k]].append(pep)
+    hits = defaultdict(set)
+    for rid, seq in read_fasta(fasta_path):
+        pid = accession(rid) if accession(rid) in known_ids else rid
+        norm = seq.translate(table)
+        for i in range(len(norm) - k + 1):
+            for pep in index.get(norm[i:i + k], ()):
+                if norm.startswith(pep, i) and tryptic(seq, i, len(pep)):
+                    hits[pep].add(pid)
+    return hits
+
+
+def build_bipartite_graph(report_path, fasta_path, output_path, sample_id, log_path, equivalent_residues=()):
     """
     Build a bipartite graph edge list from DIA-NN 2.x parquet report.
     """
@@ -65,6 +112,25 @@ def build_bipartite_graph(report_path, fasta_path, output_path, sample_id, log_p
                 log.write(f"Empty edge list saved to: {output_path}\n")
                 return
 
+            # 4b. Mass-equivalent residues (I/L always; deamidated N/Q look like D/E): peptides are merged
+            #     and mapped to proteins again, so a peptide that only differs by such residues is shared
+            if equivalent_residues:
+                table = str.maketrans({pair[0]: pair[1] for pair in equivalent_residues})
+                df['Norm'] = df['Stripped.Sequence'].str.translate(table)
+                known_ids = {p for ids in df['Protein.Ids'] for p in ids.split(';')}
+                hits = remap_proteins(set(df['Norm']), fasta_path, known_ids, table)
+                missing = sum(1 for n, ids in zip(df['Norm'], df['Protein.Ids']) if not set(ids.split(';')) <= hits.get(n, set()))
+                before = df['Protein.Ids'].str.count(';').sum() + len(df)
+                df['Protein.Ids'] = df['Norm'].map(lambda n: ';'.join(sorted(hits.get(n, ()))))
+                # label of a merged peptide: the sequence DIA-NN identified with the best PEP
+                best = df.sort_values('PEP').drop_duplicates('Norm').set_index('Norm')['Stripped.Sequence']
+                df['Stripped.Sequence'] = df['Norm'].map(best)
+                after = df['Protein.Ids'].str.count(';').sum() + len(df)
+                log.write(f"Equivalent residues {list(equivalent_residues)}: {df['Norm'].nunique()} peptides, "
+                          f"precursor-protein mappings {before} -> {after}; "
+                          f"{missing} precursors lost a DIA-NN protein (should be 0)\n")
+                df = df[df['Protein.Ids'] != '']
+
             # 5. Extract relevant columns
             required_cols = ['Stripped.Sequence', 'Protein.Ids', 'PEP', 'Precursor.Quantity']
             missing_cols = [col for col in required_cols if col not in df.columns]
@@ -95,10 +161,12 @@ def build_bipartite_graph(report_path, fasta_path, output_path, sample_id, log_p
             edges_df = edges_df.dropna(subset=['Protein_ID'])
             edges_df = edges_df[edges_df['Protein_ID'] != '']
             
-            # Remove duplicate edges
+            # One edge per peptide-protein pair: the precursors of a peptide (charge states, modified
+            # forms) are merged, keeping the best (lowest) PEP and the summed intensity
             initial_edges = len(edges_df)
-            edges_df = edges_df.drop_duplicates(subset=['Peptide', 'Protein_ID'])
-            log.write(f"Removed {initial_edges - len(edges_df)} duplicate edges\n")
+            edges_df = edges_df.groupby(['Peptide', 'Protein_ID', 'Sample_ID'], as_index=False).agg(
+                PEP=('PEP', 'min'), Intensity=('Intensity', 'sum'))
+            log.write(f"Merged {initial_edges - len(edges_df)} duplicate edges (best PEP, summed intensity)\n")
             
             # 10. Reorder columns for clarity
             edges_df = edges_df[['Sample_ID', 'Peptide', 'Protein_ID', 'PEP', 'Intensity']]
@@ -136,5 +204,6 @@ if __name__ == "__main__":
         fasta_path=snakemake.input.fasta,
         output_path=snakemake.output.edges,
         sample_id=snakemake.wildcards.sample,
-        log_path=snakemake.log[0]
+        log_path=snakemake.log[0],
+        equivalent_residues=snakemake.params.equivalent_residues
     )

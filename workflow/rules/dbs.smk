@@ -65,30 +65,29 @@ rule process_crap:
 # CARD
 rule download_card:
     output:
-        os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta")
+        fasta=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta"),
+        # ARO accession -> AMR Gene Family, Drug Class, Resistance Mechanism (used for the AMR annotation)
+        aro_index=os.path.join(config["results_dir"], "dbs/card/aro_index.tsv")
     log:
         "logs/card_download.log"
     params:
-        target_file="protein_fasta_protein_homolog_model.fasta" if config["card"]["only_homolog_models"] else "*.fasta"
+        # protein models only, the nucleotide FASTAs in the archive must not end up in the protein database
+        target_files="protein_fasta_protein_homolog_model.fasta" if config["card"]["only_homolog_models"] else "protein_fasta_*.fasta"
     shell:
         r"""
         set -euo pipefail
-        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
-        
+        mkdir -p "$(dirname '{output.fasta}')" "$(dirname '{log}')"
+        TMP_DIR=$(mktemp -d -p "$(dirname '{output.fasta}')")
+
         curl -L -f --connect-timeout 30 --max-time 600 --retry 3 \
-            "{config[card][url]}" -o card_data.tar.bz2 2> "{log}"
-            
-        mkdir -p card_data_extracted
-        tar -xjf card_data.tar.bz2 -C card_data_extracted/
-        
-        if [ "{config[card][only_homolog_models]}" = "True" ]; then
-            find card_data_extracted -name "{params.target_file}" -exec mv {{}} "{output}" \; 2>> "{log}"
-        else
-            find card_data_extracted -name "*.fasta" -exec cat {{}} + > "{output}" 2>> "{log}"
-        fi
-        rm -rf card_data_extracted card_data.tar.bz2
+            "{config[card][url]}" -o "$TMP_DIR/card_data.tar.bz2" 2> "{log}"
+        tar -xjf "$TMP_DIR/card_data.tar.bz2" -C "$TMP_DIR"
+
+        find "$TMP_DIR" -name "{params.target_files}" -exec cat {{}} + > "{output.fasta}" 2>> "{log}"
+        mv "$TMP_DIR/aro_index.tsv" "{output.aro_index}"
+        rm -rf "$TMP_DIR"
         """
-# unpack archived database bundle, move into correct directory, cleanup temp
+# unpack archived database bundle into a temp dir next to the output, keep the protein FASTA(s) and the ARO index
 
 # Concatenate all databases from above into sinlge fasta
 rule build_complete_db:

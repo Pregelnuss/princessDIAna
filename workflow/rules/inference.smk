@@ -14,6 +14,8 @@ rule build_bipartite_graph:
         os.path.join(config["results_dir"], "logs/inference/build_graph_{sample}.log")
     benchmark:
         os.path.join(config["results_dir"], "benchmarks/inference/build_graph_{sample}.tsv")
+    params:
+        equivalent_residues=config["inference"]["equivalent_residues"]
     conda:
         "../envs/inference.yaml"
     threads: 1
@@ -35,12 +37,16 @@ rule run_noisy_or_inference:
         "../envs/inference.yaml"
     threads: 1
     params:
-        max_iterations=100,
-        tolerance=1e-4,
-        leak_probability=0.001,
-        inhibition_probability=0.1
+        max_iterations=config["inference"]["max_iterations"],
+        tolerance=config["inference"]["tolerance"],
+        leak_probability=config["inference"]["leak_probability"],
+        inhibition_probability=config["inference"]["inhibition_probability"],
+        prior=config["inference"]["prior"],
+        damping=config["inference"]["damping"],
+        group_indistinguishable=config["inference"]["group_indistinguishable"]
     script:
-        "../scripts/run_noisy_or_inference.py"
+        # "bp": loopy belief propagation with cavity messages, "legacy": the first implementation
+        "../scripts/run_noisy_or_bp.py" if config["inference"]["noisy_or"] == "bp" else "../scripts/run_noisy_or_inference.py"
 
 
 rule generate_final_amr_report:
@@ -49,7 +55,8 @@ rule generate_final_amr_report:
         edges=os.path.join(config["results_dir"], "inference/{sample}_edges.parquet"),
         diann_report=os.path.join(config["results_dir"], "diann/{sample}_report.parquet"),
         fasta=get_fasta_for_sample,
-        card_db=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta")
+        card_db=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta"),
+        aro_index=os.path.join(config["results_dir"], "dbs/card/aro_index.tsv")
     output:
         final_report=os.path.join(config["results_dir"], "inference/{sample}_final_amr_report.parquet"),
         summary=os.path.join(config["results_dir"], "inference/{sample}_amr_summary.tsv")
@@ -67,11 +74,13 @@ rule generate_final_amr_report:
 rule aggregate_all_samples_report:
     input:
         reports=expand(os.path.join(config["results_dir"], "inference/{sample}_final_amr_report.parquet"), sample=SAMPLES),
-        metadata="resources/metadata/sample_metadata.tsv"
+        metadata=METADATA_FILE
     output:
         master_report=os.path.join(config["results_dir"], "inference/master_amr_report.parquet"),
         master_tsv=os.path.join(config["results_dir"], "inference/master_amr_report.tsv"),
         sample_summary=os.path.join(config["results_dir"], "inference/sample_level_summary.tsv")
+    params:
+        threshold=config["amr_visualization"]["posterior_threshold"]
     log:
         os.path.join(config["results_dir"], "logs/inference/aggregate_all_samples.log")
     conda:
@@ -89,6 +98,8 @@ rule generate_master_summary:
         top_amr_genes=os.path.join(config["results_dir"], "inference/top_amr_genes.tsv"),
         species_summary=os.path.join(config["results_dir"], "inference/species_amr_summary.tsv"),
         high_confidence_amr=os.path.join(config["results_dir"], "inference/high_confidence_amr.tsv")
+    params:
+        threshold=config["amr_visualization"]["posterior_threshold"]
     log:
         os.path.join(config["results_dir"], "logs/inference/master_summary.log")
     conda:

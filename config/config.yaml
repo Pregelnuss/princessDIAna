@@ -79,8 +79,110 @@ diann:
   internal_folder: "diann-2.3.2"
   binary_name: "diann-linux"
 
-  # Using DIA-NN:
-  # TODO additional parameters
+  # In-silico digest and predicted library of the targeted search (Aim 2), the DIA-NN GUI defaults:
+  # trypsin, 1 missed cleavage, peptides 7-30 aa, carbamidomethyl C (--unimod4), N-term Met excision,
+  # plus Met oxidation: without it an oxidised peptide is matched to an isoform with a +16 Da substitution
+  # (2-10: NDM-1 QLAPNVW..M(ox) was called as NDM-25 QLSPNVW..M)
+  library_args: "--cut K*,R* --missed-cleavages 1 --min-pep-len 7 --max-pep-len 30 --min-pr-charge 1 --max-pr-charge 4 --min-pr-mz 300 --max-pr-mz 1800 --min-fr-mz 200 --max-fr-mz 1800 --unimod4 --met-excision --var-mods 1 --var-mod UniMod:35,15.994915,M"
+
+###
+### PROTEIN INFERENCE (Aim 2)
+###
+
+inference:
+  # Residue pairs MS cannot tell apart, made identical when peptides are mapped to proteins: I/L have the
+  # same mass, deamidated N/Q are D/E. Otherwise e.g. TEM-1's KLLTGELLTLASR, identified as KLLTGELLTIASR,
+  # counts as unique evidence for TEM-255. [] = DIA-NN's Protein.Ids as they are.
+  equivalent_residues: ["IL", "ND", "QE"]
+  # Proteins with exactly the same identified peptides are one node in the graph and get one posterior:
+  # the probability that at least one of them is present (Group_Size in the reports). Without grouping
+  # the posterior is split over e.g. ~20 identical CTX-M isoforms and none reaches the threshold.
+  group_indistinguishable: true
+  # Noisy-OR implementation:
+  #   "bp"     -> loopy belief propagation with cavity messages and damping (run_noisy_or_bp.py)
+  #   "legacy" -> the first implementation (run_noisy_or_inference.py): counts the prior once per peptide
+  #               and sends proteins their own messages back, posteriors follow the peptide count
+  noisy_or: "bp"
+  prior: 0.01                     # prior probability that a protein of the database is present
+  leak_probability: 0.001         # a peptide is observed although none of its proteins is present
+  inhibition_probability: 0.1     # a present protein does not produce one of its peptides
+  damping: 0.8                    # share of the previous message kept per iteration (bp only); 0.5 oscillates
+                                  # on proteins with identical peptide sets (e.g. proteome AdeB vs CARD adeB)
+  tolerance: 0.0001               # stop when no posterior changes more than this
+  max_iterations: 200
+
+###
+### AMR VISUALIZATION (Aims 2 + 3)
+###
+
+amr_visualization:
+  # An AMR protein counts as detected (high confidence) from this Noisy-OR posterior on
+  posterior_threshold: 0.6
+  # Gene families shown in the foi_* plots and the factor graphs. An entry is a name, or a label with a list
+  # of patterns that are shown together. A pattern matches (case-insensitive)
+  #   - the start of the CARD gene name, not followed by a digit: "OXA" -> OXA-23, OXA-66; "van" -> vanA;
+  #     "OXA-48" -> OXA-48 but not OXA-481
+  #   - or a whole word/phrase of the CARD AMR Gene Family: "OXA-48" -> "OXA-48-like beta-lactamase",
+  #     "resistance-nodulation-cell division" -> all RND efflux pumps
+  # Family names: column "AMR Gene Family" of results/dbs/card/aro_index.tsv
+  families_of_interest:
+    - OXA
+    - ADC
+    - PDC
+    - CTX-M
+    - TEM
+    - SHV
+    - mecA
+    - van
+    - Carbapenemases: [KPC, NDM, VIM, IMP, GES, OXA-23, OXA-24, OXA-48, OXA-58]
+    - RND efflux: ["resistance-nodulation-cell division"]
+  max_isoforms: 8           # max. isoforms per family in the isoform heatmap (highest posterior, then unique peptides)
+  max_graph_proteins: 12    # max. competing proteins drawn per local factor graph
+
+###
+### EVALUATION AGAINST THE ORIGINAL STUDY (Aim 3)
+###
+# Blumenscheit et al. 2026, Mol Cell Proteomics 25(4) 101539 (PXD056051). Its supplementary tables S8/S9
+# hold the PCR/NGS-confirmed AMR gene families and variants of every isolate and the study's own MS results.
+
+evaluation:
+  # Supplementary table 1 of the study, "" = no evaluation
+  paper_supplement: "1-s2.0-S1535947626000356-mmc1.xlsx"
+  # Conventional call on this pipeline's search, as rawDIAtect in the study: min. peptides that only map
+  # to proteins of the family
+  min_family_peptides: 3
+  # The study's 29 AMR gene families (column names of table S9) and their CARD patterns, matched like
+  # amr_visualization: families_of_interest
+  families:
+    AAC(6): ["AAC(6')-Ib"]
+    ACC: [ACC]
+    ACT: [ACT]
+    CMY: [CMY]
+    CTX-M: [CTX-M]
+    DHA: [DHA]
+    GES: [GES]
+    GIM: ["GIM beta-lactamase"]
+    IMP: [IMP]
+    KPC: [KPC]
+    MCR: [MCR]
+    mecA: [mecA]
+    mecC: [mecC]
+    NDM: [NDM]
+    OKP-A: [OKP-A]
+    OXA: [OXA]
+    OXY: [OXY]
+    PER: [PER]
+    QNR: [Qnr]
+    SHV: [SHV]
+    TEM: [TEM]
+    VEB: [VEB]
+    VIM: [VIM]
+    vanA: [vanA]
+    vanB: [vanB]
+    vanRA: [vanR_in_vanA_cl]
+    vanRB: [vanR_in_vanB_cl]
+    vanSA: [vanS_in_vanA_cl]
+    vanSB: [vanS_in_vanB_cl]
 
 ###
 ### SPECIES IDENTIFICATION (Aim 1, two-pass FragPipe approach)

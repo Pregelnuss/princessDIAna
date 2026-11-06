@@ -13,8 +13,9 @@ rule consolidate_amr_database:
         "../envs/seqkit.yaml"
     shell:
         """
-        # Concatenate all databases
-        cat {input.uniprot} {input.card} {input.crap} > {output.consolidated}.tmp
+        # Concatenate all databases, CARD first: seqkit keeps the first header of identical sequences, so an
+        # AMR protein that is also in the proteome (e.g. AcrB, chromosomal ADC/OXA-51) keeps its CARD header
+        cat {input.card} {input.uniprot} {input.crap} > {output.consolidated}.tmp
 
         # Deduplicate sequences (keeping the first header encountered) using seqkit
         seqkit rmdup -s {output.consolidated}.tmp -o {output.consolidated}

@@ -6,6 +6,8 @@ import os
 import sys
 import re
 
+from amr_plotting import local_factor_graph, draw_local_factor_graph, read_edges, read_reports
+
 # ============================================================
 # HELPER FUNCTIONS
 # ============================================================
@@ -45,31 +47,18 @@ def _ensure_columns(df):
         else:
             df['Is_High_Confidence'] = False
     
+    # AMR_Family (CARD AMR Gene Family) and AMR_Class (CARD Resistance Mechanism) come from the master
+    # report; the gene name prefix is only a fallback for reports made without CARD's aro_index.tsv
     if 'Gene_Name' in df.columns:
-        df['AMR_Family'] = df['Gene_Name'].apply(_extract_amr_family)
+        if 'AMR_Family' not in df.columns:
+            df['AMR_Family'] = df['Gene_Name'].apply(_extract_amr_family)
         df['AMR_Isoform'] = df['Gene_Name'].apply(_extract_amr_isoform)
     else:
-        df['AMR_Family'] = 'Unknown'
+        df['AMR_Family'] = df.get('AMR_Family', 'Unknown')
         df['AMR_Isoform'] = 'Unknown'
     
     if 'AMR_Class' not in df.columns:
         df['AMR_Class'] = df['AMR_Family']
-    
-    # --- RECODE "OTHER" TO BIOLOGICAL CATEGORIES ---
-    other_mask = df['AMR_Class'].astype(str).str.strip().str.lower() == 'other'
-    if other_mask.any():
-        intrinsic_mapping = {
-            'OMPA': 'Porin', 'KPNE': 'Porin', 'LPTD': 'Membrane Transport',
-            'TOLC': 'Efflux Pump', 'MSBA': 'Efflux Pump', 'EFRB': 'Efflux Pump',
-            'H': 'Regulator', 'CPXA': 'Regulator', 'EMRR': 'Regulator',
-            'RPOB': 'Target Modification'
-        }
-        df.loc[other_mask, 'AMR_Class'] = (
-            df.loc[other_mask, 'AMR_Family']
-            .map(intrinsic_mapping)
-            .fillna('Other/Uncharacterized')
-        )
-    # -----------------------------------------------------
     
     if 'full_species_name' not in df.columns:
         df['full_species_name'] = df['Species'] if 'Species' in df.columns else 'Unknown_Species'
@@ -141,63 +130,33 @@ def plot_class_distribution(df, output_path):
     plt.savefig(output_path, dpi=300, bbox_inches='tight')
     plt.close()
 
-def plot_local_factor_graph(df, output_path):
-    """Visualizes peptide sharing for an ambiguous AMR protein."""
+def plot_local_factor_graph(df, edges_by_sample, posteriors_by_sample, output_path):
+    """
+    Real local factor graph of the most ambiguous high-confidence AMR protein: the high-confidence AMR
+    protein with the most peptides shared with other proteins, all its peptides and the proteins sharing them.
+    """
     df = _ensure_columns(df)
-    
     df['Total_Peptides'] = pd.to_numeric(df['Total_Peptides'], errors='coerce').fillna(0)
     df['Proteotypic_Peptides'] = pd.to_numeric(df['Proteotypic_Peptides'], errors='coerce').fillna(0)
+    df['Shared_Peptides'] = df['Total_Peptides'] - df['Proteotypic_Peptides']
 
-    candidates = df[
-        (df['Is_AMR_Candidate'] == True) & 
-        (df['Total_Peptides'] > 1) & 
-        (df['Proteotypic_Peptides'] < df['Total_Peptides'])
-    ].sort_values('Total_Peptides', ascending=False)
-    
+    candidates = df[(df['Is_AMR_Candidate'] == True) & (df['Is_High_Confidence'] == True)]
     if candidates.empty:
-        candidates = df[df['Is_AMR_Candidate'] == True].head(1)
-        
+        candidates = df[df['Is_AMR_Candidate'] == True]
     if candidates.empty:
         _create_placeholder(output_path, "No AMR candidates for factor graph.")
         return
+    target_row = candidates.sort_values(['Shared_Peptides', 'Posterior_Probability'], ascending=False).iloc[0]
+    sample = target_row['Sample_ID']
+    posteriors, names = posteriors_by_sample[sample]
 
-    target_row = candidates.iloc[0]
-    target_protein = str(target_row['Protein_ID'])
-    target_gene = str(target_row.get('Gene_Name', 'Unknown_Gene'))
-    
-    G = nx.Graph()
-    prob = target_row.get('Posterior_Probability', 0.0)
-    G.add_node(target_protein, node_type='protein', color='red', 
-               label=f"{target_gene}\n(P={prob:.2f})")
-    
-    peptides = str(target_row.get('Peptide_Sequences', '')).split(';')[:5]
-    proteotypic_count = int(target_row.get('Proteotypic_Peptides', 0))
-    
-    for i, pep in enumerate(peptides):
-        if not pep:
-            continue
-        pep_node = f"Pep_{i+1}"
-        G.add_node(pep_node, node_type='peptide', color='lightblue', 
-                   label=pep[:12] + "..." if len(pep) > 12 else pep)
-        G.add_edge(target_protein, pep_node)
-        
-        if i >= proteotypic_count:
-            comp_protein = f"Homolog_{i}"
-            G.add_node(comp_protein, node_type='protein', color='orange', label="Homolog\n(Ambiguous)")
-            G.add_edge(comp_protein, pep_node)
-
-    pos = nx.spring_layout(G, k=0.8, seed=42)
-    colors = [G.nodes[n]['color'] for n in G.nodes()]
-    labels = {n: G.nodes[n]['label'] for n in G.nodes()}
-    
-    plt.figure(figsize=(10, 8))
-    nx.draw(G, pos, node_color=colors, labels=labels, with_labels=True, 
-            node_size=3500, font_size=9, font_weight='bold', edge_color='gray')
-    plt.title(f'Local Factor Graph: {target_gene} ({target_protein})\nRed = Target, Orange = Homologs, Blue = Peptides', fontsize=12)
-    plt.tight_layout()
+    G, n_hidden = local_factor_graph(edges_by_sample[sample], posteriors, names, target_row['Protein_ID'])
+    fig, ax = plt.subplots(figsize=(11, max(5, 0.35 * G.number_of_nodes())))
+    draw_local_factor_graph(G, ax, f"Local factor graph: {target_row.get('Gene_Name')} "
+                                   f"({target_row['Protein_ID']}) in sample {sample}", n_hidden)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    plt.savefig(output_path, dpi=300, bbox_inches='tight')
-    plt.close()
+    fig.savefig(output_path, dpi=300, bbox_inches='tight')
+    plt.close(fig)
 
 def plot_class_distribution_log(df, output_path):
     """Log-scale bar plot of AMR class distribution."""
@@ -474,7 +433,9 @@ if __name__ == "__main__":
         plot_class_distribution(df, snakemake.output.class_dist)
         
         print("Generating Local Factor Graph...")
-        plot_local_factor_graph(df, snakemake.output.factor_graph)
+        edges_by_sample = read_edges(snakemake.input.edges)
+        posteriors_by_sample = read_reports(snakemake.input.reports)
+        plot_local_factor_graph(df, edges_by_sample, posteriors_by_sample, snakemake.output.factor_graph)
         
         print("Generating Log-Scale AMR Class Distribution...")
         plot_class_distribution_log(df, snakemake.output.class_dist_log)

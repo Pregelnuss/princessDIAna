@@ -31,7 +31,7 @@ def generate_master_summary(master_report_path, summary_report_path,
             summary_lines.append("-" * 80)
             summary_lines.append(f"Total samples processed: {master['Sample_ID'].nunique()}")
             summary_lines.append(f"Total AMR detections: {len(master)}")
-            summary_lines.append(f"Total high-confidence detections (posterior ≥ 0.6): {len(high_conf)}")
+            summary_lines.append(f"Total high-confidence detections (posterior ≥ {snakemake.params.threshold}): {len(high_conf)}")
             summary_lines.append(f"Unique AMR genes detected: {master['Gene_Name'].nunique()}")
             summary_lines.append(f"Unique AMR genes with high confidence: {high_conf['Gene_Name'].nunique()}")
             summary_lines.append(f"Unique AMR classes detected: {master['AMR_Class'].nunique()}")

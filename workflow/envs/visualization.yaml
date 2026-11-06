@@ -9,3 +9,4 @@ dependencies:
   - seaborn>=0.12
   - matplotlib>=3.7
   - networkx>=3.1
+  - openpyxl          # supplementary tables of the original study (evaluation)

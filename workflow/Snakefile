@@ -14,6 +14,13 @@ include: "rules/inference.smk"
 include: "rules/visualize_amr.smk"
 
 
+# Rules that download from the internet run in the main Snakemake process (login node on an HPC), all others
+# are submitted as jobs; compute nodes often have no internet access
+localrules: download_pass1_db, download_diaumpire, download_msfragger_split_script, download_taxdump,
+	download_card, process_crap, download_diann_binary, fetch_reference_proteome,
+	all, species_id, amr_report, aim1, aim2, aim3
+
+
 rule all:
 	default_target: True
 	input:
@@ -26,6 +33,10 @@ rule all:
 		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_clean.png"),
 		os.path.join(config["results_dir"], "visualizations/amr_heatmap_per_sample.png"),
 		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_per_sample.png"),
+		# Only the gene families of interest, and all visualisations with descriptions in one HTML file
+		os.path.join(config["results_dir"], "visualizations/foi_posterior_heatmap.png"),
+		os.path.join(config["results_dir"], "visualizations/amr_report.html"),
+		os.path.join(config["results_dir"], "inference/master_summary_report.txt"),
 		# Aim 1 results of all methods, unless the metadata TaxIDs are used instead
 		[] if USE_METADATA_FOR_AIM2 else os.path.join(config["results_dir"], "species_id/summary.tsv")
 
@@ -34,3 +45,30 @@ rule all:
 rule species_id:
 	input:
 		os.path.join(config["results_dir"], "species_id/summary.tsv")
+
+
+# Aims 2 + 3 only: AMR inference, visualisations and the HTML report
+rule amr_report:
+	input:
+		os.path.join(config["results_dir"], "visualizations/amr_report.html")
+
+
+# One target per aim of the proposal
+# Aim 1: species identification (DIA-Umpire / MSFragger-DIA + Philosopher), skipped for metadata.use_for_aim2
+rule aim1:
+	input:
+		os.path.join(config["results_dir"], "species_id/summary.tsv")
+
+
+# Aim 2: targeted DIA-NN search, peptide-protein graph and Noisy-OR posteriors of every sample
+rule aim2:
+	input:
+		expand(os.path.join(config["results_dir"], "inference/{sample}_final_amr_report.parquet"), sample=SAMPLES),
+		os.path.join(config["results_dir"], "inference/master_amr_report.tsv"),
+		os.path.join(config["results_dir"], "inference/master_summary_report.txt")
+
+
+# Aim 3: evaluation against the original study, visualisations and the HTML report
+rule aim3:
+	input:
+		os.path.join(config["results_dir"], "visualizations/amr_report.html")
