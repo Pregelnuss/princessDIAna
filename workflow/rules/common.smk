@@ -1,3 +1,4 @@
+import glob
 import os
 import pandas as pd
 from snakemake.exceptions import WorkflowError
@@ -8,7 +9,24 @@ RESULTS = config["results_dir"]
 ### Samples and metadata
 ###
 
-SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
+# "raw": Thermo .raw files (-> mzML), "d": Bruker timsTOF .d folders (diaPASEF), read as they are
+INPUT_FORMAT = config.get("input_format", "raw")
+if INPUT_FORMAT not in ("raw", "d"):
+    raise WorkflowError(f"input_format must be raw or d, not '{INPUT_FORMAT}'.")
+
+if INPUT_FORMAT == "raw":
+    SAMPLES, = glob_wildcards(os.path.join(config["data_dir"], "{sample}.raw"))
+else:
+    # .d is a folder; glob_wildcards would also match the files inside it
+    SAMPLES = sorted(os.path.basename(p)[:-2] for p in glob.glob(os.path.join(config["data_dir"], "*.d"))
+                     if os.path.isdir(p))
+
+
+def dia_input(wildcards):
+    """The DIA run as DIA-NN reads it: the converted mzML, or the timsTOF .d folder itself."""
+    if INPUT_FORMAT == "d":
+        return os.path.join(config["data_dir"], f"{wildcards.sample}.d")
+    return os.path.join(RESULTS, "mzml", f"{wildcards.sample}.mzML")
 
 METADATA_FILE = config["metadata"]["file"]
 USE_METADATA_FOR_AIM2 = config["metadata"]["use_for_aim2"]
@@ -20,14 +38,14 @@ if USE_METADATA_FOR_AIM2 and not METADATA_FILE:
 
 
 def read_metadata_taxids():
-    """{sample: taxid} from the metadata file, sample names without .raw/.mzML."""
+    """{sample: taxid} from the metadata file, sample names without .raw/.mzML/.d."""
     df = pd.read_csv(METADATA_FILE, sep="\t", dtype=str)
     df.columns = [c.strip().lower() for c in df.columns]
     sample_col = next((c for c in df.columns if c in ["sample_id", "sample", "sampleid"]), None)
     taxid_col = next((c for c in df.columns if c in ["confirmed_taxid", "taxid", "tax_id"]), None)
     if not sample_col or not taxid_col:
         raise WorkflowError(f"Metadata '{METADATA_FILE}' needs a Sample_ID and a Confirmed_TaxID column.")
-    samples = df[sample_col].str.strip().str.replace(r"\.(raw|mzML)$", "", regex=True)
+    samples = df[sample_col].str.strip().str.replace(r"\.(raw|mzML|d)$", "", regex=True)
     return dict(zip(samples, df[taxid_col].str.strip()))
 
 
@@ -45,7 +63,11 @@ if USE_METADATA_FOR_AIM2:
 ###
 
 _dia_to_dda = config["species_id"]["dia_to_dda"]
-if _dia_to_dda == "both":
+if INPUT_FORMAT == "d":
+    # diaPASEF: diaTracer is the only DIA -> pseudo-DDA step, dia_to_dda and aim2_source do not apply
+    SPECIES_ID_METHODS = ["diatracer"]
+    AIM2_METHOD = "diatracer"
+elif _dia_to_dda == "both":
     SPECIES_ID_METHODS = ["diaumpire", "msfragger_dia"]
     AIM2_METHOD = config["species_id"]["aim2_source"]
 elif _dia_to_dda in ("diaumpire", "msfragger_dia"):

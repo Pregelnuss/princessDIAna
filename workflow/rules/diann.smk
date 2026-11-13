@@ -65,7 +65,7 @@ rule generate_spectral_library:
 
 rule diann_species_screen:
     input:
-        mzml=os.path.join(config["results_dir"], "mzml/{sample}.mzML"),
+        spectra=dia_input,   # mzML, or the timsTOF .d folder (input_format: "d")
         lib=os.path.join(config["results_dir"], "library/spectral_library.speclib"),
         diann_executable=os.path.join(config["results_dir"], "bin", config["diann"]["internal_folder"], config["diann"]["binary_name"]),
         fasta=get_final_database,
@@ -84,7 +84,7 @@ rule diann_species_screen:
         LOCAL_TMP="results/diann_screen_tmp_{wildcards.sample}"
         mkdir -p "$OUT_DIR" "$(dirname '{log}')" "$LOCAL_TMP"
 
-        {input.diann_executable} --verbose 2 --f "{input.mzml}" --lib "{input.lib}" --fasta "{input.fasta}" --threads {threads} --species-ids --species-genes --matrices --temp "$LOCAL_TMP" --out "{output.report}" > "{log}" 2>&1
+        {input.diann_executable} --verbose 2 --f "{input.spectra}" --lib "{input.lib}" --fasta "{input.fasta}" --threads {threads} --species-ids --species-genes --matrices --temp "$LOCAL_TMP" --out "{output.report}" > "{log}" 2>&1
 
         rm -rf "$LOCAL_TMP"
 
@@ -156,8 +156,11 @@ rule generate_spectral_library2:
 
 rule run_dia_nn_search:
     input:
-        mzml=os.path.join(config["results_dir"], "mzml/{sample}.mzML"),
+        spectra=dia_input,   # mzML, or the timsTOF .d folder (input_format: "d")
         lib=get_spectral_lib_for_sample,
+        # The FASTA the library was predicted from: DIA-NN's protein inference and names follow the current
+        # database instead of only the annotation stored in the library
+        fasta=get_fasta_for_sample,
         diann_executable=os.path.join(config["results_dir"], "bin", config["diann"]["internal_folder"], config["diann"]["binary_name"])
     output:
         report=os.path.join(config["results_dir"], "diann/{sample}_report.parquet"),        pr_matrix=os.path.join(config["results_dir"], "diann/{sample}_pr_matrix.tsv"),
@@ -180,8 +183,9 @@ rule run_dia_nn_search:
         
         # Run DIA-NN search
         {input.diann_executable} \
-            --f "{input.mzml}" \
+            --f "{input.spectra}" \
             --lib "{input.lib}" \
+            --fasta "{input.fasta}" \
             --out "{output.report}" \
             --qvalue 0.01 \
             --matrices \

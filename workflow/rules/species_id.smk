@@ -3,6 +3,7 @@ from urllib.parse import quote
 
 # Aim 1: species identification with a FragPipe-style two-pass approach.
 # mzML -> (DIA-Umpire pseudo-MS/MS | direct MSFragger-DIA) -> MSFragger -> Philosopher -> dominant taxon.
+# timsTOF .d -> diaTracer pseudo-MS/MS -> MSFragger (DDA mode) -> Philosopher -> dominant taxon.
 # The inferred TaxID feeds pass 2 (reference proteome + CARD + cRAP -> DIA-NN), see get_taxid() in common.smk.
 
 SPECIES_ID = os.path.join(RESULTS, "species_id")
@@ -13,7 +14,7 @@ PEP_SPLIT_SCRIPT = os.path.join(RESULTS, "bin", "msfragger_pep_split.py")
 TAXDUMP = os.path.join(RESULTS, "dbs/taxdump")
 
 wildcard_constraints:
-    method="diaumpire|msfragger_dia"
+    method="diaumpire|msfragger_dia|diatracer"
 
 
 def java_mem_mb(xmx):
@@ -25,6 +26,28 @@ def java_mem_mb(xmx):
 
 def msfragger_xmx(wildcards):
     return config["tools"]["msfragger_dia_xmx" if wildcards.method == "msfragger_dia" else "java_xmx"]
+
+
+def diatracer_jar(wildcards):
+    """Path to the user-provided diaTracer jar, checked only when diaTracer is needed."""
+    jar = config["tools"]["diatracer_jar"]
+    if not os.path.exists(jar):
+        raise WorkflowError(
+            f"diaTracer jar '{jar}' not found. Download diaTracer (academic license) from "
+            "https://msfragger-upgrader.nesvilab.org/diatracer/ and set tools: diatracer_jar in the config."
+        )
+    return jar
+
+
+def bruker_libs():
+    """Bruker's native timsTOF libraries, by default ext/bruker of the MSFragger download."""
+    libs = config["tools"].get("bruker_libs") or os.path.join(os.path.dirname(config["tools"]["msfragger_jar"]), "ext", "bruker")
+    if not os.path.isdir(libs):
+        raise WorkflowError(
+            f"Bruker libraries '{libs}' not found. They come with the MSFragger zip (ext/bruker), "
+            "or set tools: bruker_libs in the config."
+        )
+    return os.path.abspath(libs)
 
 
 def msfragger_jar(wildcards):
@@ -53,11 +76,14 @@ def pass1_queries():
 def msfragger_spectra(wildcards):
     if wildcards.method == "diaumpire":
         return expand(os.path.join(SPECIES_ID, "diaumpire/{sample}/{sample}_Q{q}.mzML"), sample=wildcards.sample, q=[1, 2, 3])
+    if wildcards.method == "diatracer":
+        return [os.path.join(SPECIES_ID, f"diatracer/{wildcards.sample}/{wildcards.sample}_diatracer.mzML")]
     return [os.path.join(RESULTS, "mzml", f"{wildcards.sample}.mzML")]
 
 
 def msfragger_params(wildcards):
-    key = "msfragger_dda_params" if wildcards.method == "diaumpire" else "msfragger_dia_params"
+    key = {"diaumpire": "msfragger_dda_params", "diatracer": "msfragger_diatracer_params",
+           "msfragger_dia": "msfragger_dia_params"}[wildcards.method]
     return config["species_id"][key]
 
 
@@ -217,6 +243,59 @@ rule diaumpire_se:
         rm -rf "{wildcards.sample}.mzXML" "{wildcards.sample}"_Peak "{wildcards.sample}".*FS \
                "{wildcards.sample}".ScanClusterMapping_Q* "{wildcards.sample}"_*.ser "{wildcards.sample}.mzML" \
                "{wildcards.sample}"_Q*.mgf
+        """
+
+
+# timsTOF diaPASEF -> pseudo-DDA (FragPipe's CmdDiaTracer). The .d is symlinked into the work directory, so
+# {sample}_diatracer.mzML ends up there whether diaTracer writes next to the input or into --workDir.
+rule diatracer:
+    input:
+        d=os.path.join(config["data_dir"], "{sample}.d"),
+        jar=diatracer_jar
+    output:
+        os.path.join(SPECIES_ID, "diatracer/{sample}/{sample}_diatracer.mzML")
+    log:
+        "logs/species_id/diatracer_{sample}.log"
+    benchmark:
+        os.path.join(RESULTS, "benchmarks/species_id/diatracer_{sample}.tsv")
+    conda:
+        "../envs/fragpipe.yaml"
+    threads: 8
+    resources:
+        mem_mb=java_mem_mb(config["tools"]["diatracer_xmx"])   # SLURM request follows the Java heap
+    params:
+        workdir=lambda wildcards: os.path.abspath(os.path.join(SPECIES_ID, f"diatracer/{wildcards.sample}")),
+        d=lambda wildcards, input: os.path.abspath(input.d),
+        jar=lambda wildcards, input: os.path.abspath(input.jar),
+        bruker_libs=lambda wildcards: bruker_libs(),
+        xmx=config["tools"]["diatracer_xmx"],
+        license=f"--license {os.path.abspath(config['tools']['msfragger_license'])}" if config["tools"]["msfragger_license"] else "",
+        mass_defect_filter=1 if config["species_id"]["diatracer"]["mass_defect_filter"] else 0,
+        dt=config["species_id"]["diatracer"]
+    shell:
+        """
+        set -euo pipefail
+        LOG=$(realpath -m '{log}')    # absolute, the job cd's into its work directory
+        rm -rf "{params.workdir}"
+        mkdir -p "{params.workdir}" "$(dirname "$LOG")"
+        ln -s "{params.d}" "{params.workdir}/{wildcards.sample}.d"
+        cd "{params.workdir}"
+
+        java -Djava.awt.headless=true -Xmx{params.xmx} -Dlibs.bruker.dir="{params.bruker_libs}" \
+            -jar "{params.jar}" {params.license} \
+            --dFilePath "{params.workdir}/{wildcards.sample}.d" \
+            --workDir "{params.workdir}" \
+            --threadNum {threads} \
+            --writeInter 0 \
+            --deltaApexIM {params.dt[delta_apex_im]} \
+            --deltaApexRT {params.dt[delta_apex_rt]} \
+            --massDefectFilter {params.mass_defect_filter} \
+            --massDefectOffset {params.dt[mass_defect_offset]} \
+            --ms1MS2Corr {params.dt[ms1_ms2_corr]} \
+            --RFMax {params.dt[rf_max]} > "$LOG" 2>&1
+
+        rm -f "{wildcards.sample}.d"
+        test -s "{wildcards.sample}_diatracer.mzML"    # fail here if diaTracer wrote nothing
         """
 
 

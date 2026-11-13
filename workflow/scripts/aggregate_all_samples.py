@@ -14,7 +14,7 @@ def aggregate_all_samples(reports, metadata_path, master_parquet, master_tsv,
             # 1. Load metadata
             # dtype=str: sample IDs such as 1005 or 2-10 must stay text to match the file names
             metadata = pd.read_csv(metadata_path, sep='\t', dtype=str)
-            metadata['Sample_ID'] = metadata['Sample_ID'].str.strip().str.replace(r'\.(raw|mzML)$', '', regex=True)
+            metadata['Sample_ID'] = metadata['Sample_ID'].str.strip().str.replace(r'\.(raw|mzML|d)$', '', regex=True)
             log.write(f"Loaded metadata for {len(metadata)} samples\n")
             
             # 2. Load and concatenate all final reports

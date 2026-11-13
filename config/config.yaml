@@ -8,6 +8,12 @@
 # Directory where the raw data lies:
 data_dir: "resources/data"
 
+# Format of the raw data in data_dir:
+#   "raw" -> Thermo {sample}.raw, converted to mzML (ThermoRawFileParser) for Aim 1 and DIA-NN
+#   "d"   -> Bruker timsTOF {sample}.d folders (diaPASEF), no conversion: Aim 1 uses diaTracer instead of
+#            DIA-Umpire/MSFragger-DIA (species_id: dia_to_dda is ignored), DIA-NN reads the .d directly
+input_format: "d"
+
 # Directory where all intermediate and final results will be saved:
 results_dir: "results"
 
@@ -197,6 +203,8 @@ species_id:
   #   "diaumpire"     -> DIA-Umpire SE builds pseudo-MS/MS spectra (Q1-Q3), MSFragger searches them in DDA mode
   #   "msfragger_dia" -> MSFragger searches the DIA mzML directly (data_type = 1)
   #   "both"          -> run both (for comparison), aim2_source decides which one is used for pass 2
+  # Only for input_format: "raw". timsTOF .d data always uses diaTracer (pseudo-MS/MS from diaPASEF, the
+  # timsTOF counterpart of DIA-Umpire), searched by MSFragger in DDA mode with msfragger_diatracer_params.
   dia_to_dda: "both"
   aim2_source: "diaumpire"
 
@@ -211,13 +219,23 @@ species_id:
 
   # Taxon calling:
   rank: "species"               # taxonomic rank the OX= TaxIDs are summarised at
-  min_specific_peptides: 5      # min. peptides unique to the top taxon to call it confidently
+  min_specific_peptides: 2      # min. peptides unique to the top taxon to call it confidently
   min_fraction: 0.5             # min. share of all taxon-specific peptides that belong to the top taxon
 
   # Parameter templates. __DATABASE__ and __THREADS__ are filled in by the pipeline.
   diaumpire_params: "config/diaumpire_se.params"
   msfragger_dda_params: "config/msfragger_dda.params"   # used on the DIA-Umpire pseudo-spectra
   msfragger_dia_params: "config/msfragger_dia.params"   # used on the mzML directly
+  msfragger_diatracer_params: "config/msfragger_diatracer.params"   # used on the diaTracer pseudo-spectra (.d input)
+
+  # diaTracer settings (input_format: "d"), FragPipe 24 diaPASEF workflow defaults
+  diatracer:
+    delta_apex_im: 0.01         # ion mobility tolerance of the apex
+    delta_apex_rt: 3            # apex scan delta range (RT)
+    mass_defect_filter: true
+    mass_defect_offset: 0.1
+    ms1_ms2_corr: 0.3           # min. MS1-MS2 correlation of a fragment with its precursor
+    rf_max: 500
 
   # Philosopher options (FragPipe defaults, but PeptideProphet instead of Percolator)
   peptideprophet: "--decoyprobs --ppm --accmass --nonparam --expectscore"
@@ -247,6 +265,13 @@ tools:
   # set above the physical RAM, what matters is the real use, so the database is split into more parts.
   msfragger_dia_xmx: "10G"
   msfragger_dia_db_split: 16
+
+  # diaTracer (input_format: "d") also needs a license download: https://msfragger-upgrader.nesvilab.org/diatracer/
+  # It reads the .d with Bruker's native libraries, which come with the MSFragger zip (ext/bruker next to the
+  # MSFragger jar); bruker_libs: "" uses that directory.
+  diatracer_jar: "resources/diatracer/diatracer-2.2.1/diaTracer-2.2.1.jar"
+  bruker_libs: ""
+  diatracer_xmx: "6G"           # raise it if diaTracer runs out of memory on large .d files
 
   diaumpire_version: "2.2.8"    # https://github.com/Nesvilab/DIA-Umpire/releases
   fragpipe_version: "24.0"      # only used to download msfragger_pep_split.py from the FragPipe repository
