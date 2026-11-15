@@ -17,7 +17,7 @@ samples = list(snakemake.params.samples)
 
 # Metadata: Sample_ID, Confirmed_TaxID and optionally full_species_name (column names case-insensitive)
 metadata = {}
-if snakemake.input.metadata:
+if snakemake.input.metadata and open(snakemake.input.metadata).read().strip():
     df = pd.read_csv(snakemake.input.metadata, sep="\t", dtype=str).fillna("")
     cols = {c.strip().lower(): c for c in df.columns}
     sample_col = next(cols[c] for c in ["sample_id", "sample", "sampleid"] if c in cols)
@@ -36,6 +36,8 @@ if snakemake.input.metadata:
         for ext in (".raw", ".mzML", ".d"):
             sample = sample[: -len(ext)] if sample.endswith(ext) else sample
         taxid = row[taxid_col].strip()
+        if not sample or not taxid:
+            continue
         name = row[name_col].strip() if name_col else names.get(taxid, "")
         metadata[sample] = (taxid, name or f"TaxID {taxid}")
 

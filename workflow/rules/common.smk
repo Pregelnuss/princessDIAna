@@ -28,28 +28,38 @@ def dia_input(wildcards):
         return os.path.join(config["data_dir"], f"{wildcards.sample}.d")
     return os.path.join(RESULTS, "mzml", f"{wildcards.sample}.mzML")
 
-METADATA_FILE = config["metadata"]["file"]
-USE_METADATA_FOR_AIM2 = config["metadata"]["use_for_aim2"]
+_metadata_config = config.get("metadata") or {}
+METADATA_FILE = _metadata_config.get("file") or ""
+USE_METADATA_FOR_AIM2 = bool(_metadata_config.get("use_for_aim2", False))
 
 if METADATA_FILE and not os.path.exists(METADATA_FILE):
     raise WorkflowError(f"Metadata file '{METADATA_FILE}' from the config does not exist.")
-if USE_METADATA_FOR_AIM2 and not METADATA_FILE:
-    raise WorkflowError("metadata: use_for_aim2 is true, but no metadata file is given.")
 
 
 def read_metadata_taxids():
-    """{sample: taxid} from the metadata file, sample names without .raw/.mzML/.d."""
+    """{sample: taxid} from the metadata file, sample names without .raw/.mzML/.d; rows without a TaxID are left out."""
+    if not open(METADATA_FILE).read().strip():
+        return {}
     df = pd.read_csv(METADATA_FILE, sep="\t", dtype=str)
     df.columns = [c.strip().lower() for c in df.columns]
     sample_col = next((c for c in df.columns if c in ["sample_id", "sample", "sampleid"]), None)
     taxid_col = next((c for c in df.columns if c in ["confirmed_taxid", "taxid", "tax_id"]), None)
     if not sample_col or not taxid_col:
         raise WorkflowError(f"Metadata '{METADATA_FILE}' needs a Sample_ID and a Confirmed_TaxID column.")
+    df = df.dropna(subset=[sample_col, taxid_col])
     samples = df[sample_col].str.strip().str.replace(r"\.(raw|mzML|d)$", "", regex=True)
-    return dict(zip(samples, df[taxid_col].str.strip()))
+    taxids = df[taxid_col].str.strip()
+    return {s: t for s, t in zip(samples, taxids) if s and t}
 
 
 METADATA_TAXIDS = read_metadata_taxids() if METADATA_FILE else {}
+
+# A metadata file without any sample is treated like no metadata: the species come from Aim 1
+if METADATA_FILE and not METADATA_TAXIDS:
+    print(f"WARNING: metadata file '{METADATA_FILE}' lists no sample with a TaxID, it is ignored.")
+    METADATA_FILE = ""
+if USE_METADATA_FOR_AIM2 and not METADATA_FILE:
+    raise WorkflowError("metadata: use_for_aim2 is true, but no metadata file (or one without samples) is given.")
 
 # When the metadata drives Aim 2, only samples that are listed there can be processed
 if USE_METADATA_FOR_AIM2:

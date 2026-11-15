@@ -29,6 +29,9 @@ summary = pd.read_csv(snakemake.input.summary, sep="\t", dtype=str).fillna("")
 for c in ["specific_peptides", "second_specific_peptides", "fraction_specific", "specific_peptides_total"]:
     summary[c] = pd.to_numeric(summary[c], errors="coerce").fillna(0)
 summary["confident"] = summary["confident"].str.lower() == "true"
+for c in ["metadata_taxid", "metadata_name", "agrees_with_metadata"]:   # absent when no sample is in the metadata
+    if c not in summary.columns:
+        summary[c] = ""
 methods = sorted(summary["method"].unique())
 samples = sorted(summary["sample"].unique())
 taxa = {}
