@@ -144,6 +144,11 @@ amr_visualization:
     - RND efflux: ["resistance-nodulation-cell division"]
   max_isoforms: 8           # max. isoforms per family in the isoform heatmap (highest posterior, then unique peptides)
   max_graph_proteins: 12    # max. competing proteins drawn per local factor graph
+  # Posteriors of the families of interest recomputed (loopy BP) for every prior x leak probability,
+  # the other inference parameters as configured (foi_sensitivity.png)
+  sensitivity:
+    priors: [0.001, 0.01, 0.1]
+    leak_probabilities: [0.0001, 0.001, 0.01]
 
 ###
 ### EVALUATION AGAINST THE ORIGINAL STUDY (Aim 3)

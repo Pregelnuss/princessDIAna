@@ -464,3 +464,29 @@ rule fetch_reference_proteome:
         max_proteomes=config["species_id"]["max_reference_proteomes"]
     script:
         "../scripts/fetch_reference_proteome.py"
+
+
+# Plots of Aim 1: dominant taxon per sample and, with metadata, agreement and the disagreeing samples
+SPECIES_PLOTS = {"overview": os.path.join(SPECIES_ID, "plots/species_id_overview.png")}
+if METADATA_FILE:
+    SPECIES_PLOTS.update({
+        "agreement": os.path.join(SPECIES_ID, "plots/species_id_agreement.png"),
+        "mismatches": os.path.join(SPECIES_ID, "plots/species_id_mismatches.png"),
+        "mismatch_table": os.path.join(SPECIES_ID, "plots/species_id_mismatches.tsv"),
+    })
+
+rule visualize_species_id:
+    input:
+        summary=os.path.join(SPECIES_ID, "summary.tsv"),
+        taxa=expand(os.path.join(SPECIES_ID, "{method}/{sample}/taxa.tsv"), method=SPECIES_ID_METHODS, sample=SAMPLES),
+        nodes=os.path.join(TAXDUMP, "nodes.dmp"),
+        names=os.path.join(TAXDUMP, "names.dmp"),
+        merged=os.path.join(TAXDUMP, "merged.dmp")
+    output:
+        **SPECIES_PLOTS
+    log:
+        "logs/species_id/visualize_species_id.log"
+    conda:
+        "../envs/visualization.yaml"
+    script:
+        "../scripts/visualize_species_id.py"

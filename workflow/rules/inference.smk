@@ -71,10 +71,39 @@ rule generate_final_amr_report:
         "../scripts/generate_final_amr_report.py"
 
 
+def _metadata_has_names():
+    """True if the metadata names the species itself (full_species_name), else the taxdump provides the names."""
+    if not METADATA_FILE:
+        return True
+    header = pd.read_csv(METADATA_FILE, sep="\t", nrows=0).columns.str.strip().str.lower()
+    return bool(set(header) & {"full_species_name", "species", "species_name"})
+
+
+# Species of every sample for reports and plots: metadata if the sample is listed there, else Aim 1
+SAMPLE_SPECIES = os.path.join(config["results_dir"], "inference/sample_species.tsv")
+
+rule sample_species:
+    input:
+        metadata=METADATA_FILE or [],
+        aim1=[] if USE_METADATA_FOR_AIM2 else
+             expand(os.path.join(config["results_dir"], "species_id/{method}/{sample}/taxon.tsv"), method=AIM2_METHOD, sample=SAMPLES),
+        names=[] if _metadata_has_names() else os.path.join(config["results_dir"], "dbs/taxdump/names.dmp")
+    output:
+        species=SAMPLE_SPECIES
+    params:
+        samples=SAMPLES
+    log:
+        os.path.join(config["results_dir"], "logs/inference/sample_species.log")
+    conda:
+        "../envs/inference.yaml"
+    script:
+        "../scripts/sample_species.py"
+
+
 rule aggregate_all_samples_report:
     input:
         reports=expand(os.path.join(config["results_dir"], "inference/{sample}_final_amr_report.parquet"), sample=SAMPLES),
-        metadata=METADATA_FILE
+        species=SAMPLE_SPECIES
     output:
         master_report=os.path.join(config["results_dir"], "inference/master_amr_report.parquet"),
         master_tsv=os.path.join(config["results_dir"], "inference/master_amr_report.tsv"),

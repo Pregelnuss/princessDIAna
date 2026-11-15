@@ -3,6 +3,7 @@ Overview of the peptide-protein graphs and the posteriors, per sample:
   graph_stats.tsv     size, ambiguity and connected components of each graph, posteriors per protein source
   graph_overview.png  (a) peptides by the number of proteins they map to, (b) proteins per connected
                       component, (c) posterior distribution of proteome, CARD and cRAP proteins
+  bp_convergence.png  largest posterior change per belief-propagation iteration, per sample
 """
 import os
 import sys
@@ -101,3 +102,24 @@ fig.tight_layout()
 fig.savefig(snakemake.output.overview, dpi=200, bbox_inches="tight")
 plt.close(fig)
 print(pd.DataFrame(stats).to_string(index=False))
+
+
+# Convergence of the belief propagation
+fig, ax = plt.subplots(figsize=(7, 4))
+tolerance = float(snakemake.params.tolerance)
+for path in snakemake.input.convergence:
+    s = os.path.basename(path).replace("_noisy_or_convergence.tsv", "")
+    h = pd.read_csv(path, sep="\t")
+    if len(h):
+        converged = h["max_change"].iloc[-1] < tolerance
+        ax.plot(h["iteration"], h["max_change"].clip(lower=1e-12), linewidth=1.2,
+                label=f"{s} ({len(h)} it.{'' if converged else ', not converged'})")
+ax.axhline(tolerance, color="grey", linestyle=":", linewidth=1, label="tolerance")
+ax.set_yscale("log")
+ax.set_xlabel("Iteration")
+ax.set_ylabel("Largest change of a posterior")
+ax.set_title("Belief propagation convergence per sample\n(plateaus or oscillation above the tolerance: "
+             "increase damping or max_iterations)", fontsize=10)
+ax.legend(fontsize=7)
+fig.savefig(snakemake.output.convergence, dpi=200, bbox_inches="tight")
+plt.close(fig)

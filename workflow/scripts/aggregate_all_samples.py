@@ -4,18 +4,17 @@ import os
 import re
 import sys
 
-def aggregate_all_samples(reports, metadata_path, master_parquet, master_tsv, 
+def aggregate_all_samples(reports, species_path, master_parquet, master_tsv, 
                           sample_summary_path, threshold, log_path):
     """Aggregate all per-sample AMR reports into a master report."""
     with open(log_path, 'w') as log:
         try:
             log.write(f"=== Aggregating AMR Reports Across All Samples ===\n\n")
             
-            # 1. Load metadata
+            # 1. Species per sample (metadata, else Aim 1; see sample_species.py)
             # dtype=str: sample IDs such as 1005 or 2-10 must stay text to match the file names
-            metadata = pd.read_csv(metadata_path, sep='\t', dtype=str)
-            metadata['Sample_ID'] = metadata['Sample_ID'].str.strip().str.replace(r'\.(raw|mzML|d)$', '', regex=True)
-            log.write(f"Loaded metadata for {len(metadata)} samples\n")
+            species = pd.read_csv(species_path, sep='\t', dtype=str).fillna('')
+            log.write(f"Species of {len(species)} samples: {species['Species_Source'].value_counts().to_dict()}\n")
             
             # 2. Load and concatenate all final reports
             all_dfs = []
@@ -55,17 +54,17 @@ def aggregate_all_samples(reports, metadata_path, master_parquet, master_tsv,
             # 6. Add confidence flag
             amr_df['Is_High_Confidence'] = amr_df['Posterior_Probability'] >= threshold
             
-            # 7. Merge with metadata to get wet-lab confirmed species
+            # 7. Species of the sample (wet-lab metadata, else the Aim 1 result)
             amr_df = amr_df.merge(
-                metadata[['Sample_ID', 'full_species_name', 'Confirmed_TaxID']],
+                species[['Sample_ID', 'full_species_name', 'Species_TaxID', 'Species_Source']],
                 on='Sample_ID',
                 how='left'
             )
             
             # 8. Select and reorder columns for master report
             master_columns = [
-                'Sample_ID', 'full_species_name', 'Confirmed_TaxID',
-                'Protein_ID', 'Gene_Name', 'AMR_Family', 'AMR_Class', 'Drug_Class', 'ARO_ID',
+                'Sample_ID', 'full_species_name', 'Species_TaxID', 'Species_Source',
+                'Protein_ID', 'Group_ID', 'Group_Size', 'Gene_Name', 'AMR_Family', 'AMR_Class', 'Drug_Class', 'ARO_ID',
                 'Species', 'Posterior_Probability', 'Is_High_Confidence',
                 'Evidence_Quality', 'Total_Peptides', 'Proteotypic_Peptides',
                 'Mean_PEP', 'Total_Intensity', 'Peptide_Sequences'
@@ -138,7 +137,7 @@ def aggregate_all_samples(reports, metadata_path, master_parquet, master_tsv,
 if __name__ == "__main__":
     aggregate_all_samples(
         reports=snakemake.input.reports,
-        metadata_path=snakemake.input.metadata,
+        species_path=snakemake.input.species,
         master_parquet=snakemake.output.master_report,
         master_tsv=snakemake.output.master_tsv,
         sample_summary_path=snakemake.output.sample_summary,

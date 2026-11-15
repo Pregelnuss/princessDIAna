@@ -38,6 +38,11 @@ def read_edges(paths):
     return {path.split("/")[-1].replace("_edges.parquet", ""): pd.read_parquet(path) for path in paths}
 
 
+def shorten(text, n=60):
+    text = str(text)
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
 def slug(text):
     return re.sub(r"[^A-Za-z0-9]+", "_", str(text)).strip("_")
 

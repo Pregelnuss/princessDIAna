@@ -10,3 +10,4 @@ dependencies:
   - matplotlib>=3.7
   - networkx>=3.1
   - openpyxl          # supplementary tables of the original study (evaluation)
+  - biopython         # alignment of the isoforms for the peptide coverage plots

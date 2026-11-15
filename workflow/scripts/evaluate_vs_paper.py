@@ -50,8 +50,9 @@ missing = sorted(set(families) - set(s9.columns))
 if missing:
     raise ValueError(f"evaluation: families {missing} are not columns of table S9 ({list(s9.columns[1:])})")
 
-metadata = pd.read_csv(snakemake.input.metadata, sep="\t", dtype=str)
-species = dict(zip(metadata["Sample_ID"].str.strip(), metadata["full_species_name"]))
+# species of the sample: metadata, else the Aim 1 result (sample_species.py)
+sample_species = pd.read_csv(snakemake.input.species, sep="\t", dtype=str).fillna("")
+species = dict(zip(sample_species["Sample_ID"], sample_species["full_species_name"]))
 
 edges = read_edges(snakemake.input.edges)
 reports = {os.path.basename(p).replace("_final_amr_report.parquet", ""): pd.read_parquet(p) for p in snakemake.input.reports}
@@ -163,6 +164,27 @@ for m in METHODS:
                     "variants_evaluated": len(v),
                     "median_variants_reported": variants[tcol].median() if tcol in variants and len(v) else np.nan})
 metrics = pd.DataFrame(metrics)
+
+# 95% bootstrap intervals, resampling whole samples (isolates) with replacement
+B = 2000
+rng_boot = np.random.default_rng(42)
+by_sample = {s: calls[calls["Sample_ID"] == s] for s in samples}
+v_by_sample = {s: variants[variants["Sample_ID"] == s] for s in samples} if len(variants) else {}
+boot = {m: {"sensitivity": [], "specificity": [], "variant_accuracy": []} for m in METHODS}
+for _ in range(B):
+    pick = rng_boot.choice(samples, size=len(samples), replace=True)
+    c = pd.concat([by_sample[s] for s in pick])
+    v = pd.concat([v_by_sample[s] for s in pick]) if v_by_sample else pd.DataFrame()
+    for m in METHODS:
+        t, k = c["truth"].to_numpy(bool), c[m].to_numpy(bool)
+        boot[m]["sensitivity"].append((t & k).sum() / t.sum() if t.sum() else np.nan)
+        boot[m]["specificity"].append((~t & ~k).sum() / (~t).sum() if (~t).sum() else np.nan)
+        col = f"{m}_correct"
+        vv = v[col].dropna() if col in v else pd.Series(dtype=bool)
+        boot[m]["variant_accuracy"].append(vv.astype(bool).mean() if len(vv) else np.nan)
+for measure in ["sensitivity", "specificity", "variant_accuracy"]:
+    metrics[f"{measure}_ci_low"] = [np.nanpercentile(boot[m][measure], 2.5) if not np.all(np.isnan(boot[m][measure])) else np.nan for m in METHODS]
+    metrics[f"{measure}_ci_high"] = [np.nanpercentile(boot[m][measure], 97.5) if not np.all(np.isnan(boot[m][measure])) else np.nan for m in METHODS]
 metrics.to_csv(out.metrics, sep="\t", index=False)
 print(metrics.to_string(index=False))
 
@@ -214,19 +236,24 @@ width = 0.26
 for k, m in enumerate(METHODS):
     r = metrics[metrics["method"] == m].iloc[0]
     vals = [r[c] for c, _ in measures]
-    bars = ax.bar(np.arange(3) + (k - 1) * width, np.nan_to_num(vals), width, label=METHOD_LABEL[m],
-                  color=["#7570b3", "#1b9e77", "#d95f02"][k])
-    for b, v in zip(bars, vals):
-        ax.text(b.get_x() + b.get_width() / 2, b.get_height() + 0.01, "n/a" if np.isnan(v) else f"{v:.0%}",
+    lo = np.array([r[f"{c}_ci_low"] for c, _ in measures], dtype=float)
+    hi = np.array([r[f"{c}_ci_high"] for c, _ in measures], dtype=float)
+    v = np.nan_to_num(np.array(vals, dtype=float))
+    err = np.vstack([np.clip(v - np.nan_to_num(lo, nan=v), 0, None), np.clip(np.nan_to_num(hi, nan=v) - v, 0, None)])
+    bars = ax.bar(np.arange(3) + (k - 1) * width, v, width, label=METHOD_LABEL[m],
+                  color=["#7570b3", "#1b9e77", "#d95f02"][k], yerr=err, capsize=2, error_kw={"linewidth": 0.8})
+    for b, val, h in zip(bars, vals, np.nan_to_num(hi, nan=0)):
+        ax.text(b.get_x() + b.get_width() / 2, max(b.get_height(), h) + 0.01, "n/a" if np.isnan(val) else f"{val:.0%}",
                 ha="center", va="bottom", fontsize=7)
 ax.set_xticks(range(3)); ax.set_xticklabels([l for _, l in measures])
-ax.set_ylim(0, 1.15); ax.set_ylabel("Share")
+ax.set_ylim(0, 1.2); ax.set_ylabel("Share")
 counts = "; ".join(f"{METHOD_LABEL[r.method].split(' (')[0]}: TP {r.TP}, FN {r.FN}, FP {r.FP}, TN {r.TN}"
                    for r in metrics.itertuples())
 res = "; ".join(f"{METHOD_LABEL[r.method].split(' (')[0]}: {r.median_variants_reported:g}"
                 for r in metrics.itertuples() if not np.isnan(r.median_variants_reported))
 ax.set_title(f"{len(samples)} samples × {len(families)} families, {int(variants.shape[0])} PCR variants\n{counts}\n"
-             f"Variant correct = PCR variant among the reported best variants; median number reported: {res}", fontsize=8)
+             f"Variant correct = PCR variant among the reported best variants; median number reported: {res}\n"
+             "Error bars: 95% bootstrap interval, resampling samples", fontsize=8)
 ax.legend(fontsize=7, loc="upper center", ncol=3, bbox_to_anchor=(0.5, -0.12), frameon=False)
 for side in ("top", "right"):
     ax.spines[side].set_visible(False)
@@ -268,9 +295,12 @@ for x, (present, label) in enumerate([(True, "present (PCR)"), (False, "absent (
     d = in_graph[in_graph["truth"] == present]
     ax1.scatter(x + rng.uniform(-0.15, 0.15, len(d)), d["max_posterior"], s=22, alpha=0.8,
                 color="#1b9e77" if present else "#d73027")
-    for _, r in d[d["max_posterior"] >= threshold].iterrows() if not present else []:
-        ax1.annotate(f"{r['Family']} {r['Sample_ID']}", (x, r["max_posterior"]), fontsize=6, xytext=(8, 0),
-                     textcoords="offset points")
+    fps = d[d["max_posterior"] >= threshold].sort_values("max_posterior", ascending=False) if not present else d.iloc[0:0]
+    for k, (_, r) in enumerate(fps.iterrows()):
+        # labels stacked downwards, so false positives at the same posterior stay readable
+        ax1.annotate(f"{r['Family']} {r['Sample_ID']}", (x, r["max_posterior"]), fontsize=6,
+                     xytext=(12, -9 * k), textcoords="offset points",
+                     arrowprops={"arrowstyle": "-", "color": "#999999", "linewidth": 0.5})
 ax1.axhline(threshold, color="grey", linestyle=":", linewidth=1)
 ax1.set_xticks([0, 1]); ax1.set_xticklabels(["present (PCR)", "absent (PCR)"])
 ax1.set_xlim(-0.6, 1.6); ax1.set_ylim(-0.03, 1.05)
@@ -294,5 +324,111 @@ else:
     ax2.axis("off")
 fig.tight_layout()
 fig.savefig(out.posteriors, dpi=200, bbox_inches="tight")
+plt.close(fig)
+
+
+###
+### 5. Variant accuracy against resolution: how many variants each method reports
+###
+
+def placeholder(path, message):
+    fig, ax = plt.subplots(figsize=(6, 2))
+    ax.text(0.5, 0.5, message, ha="center", va="center")
+    ax.axis("off")
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+if variants.empty:
+    placeholder(out.variant_resolution, "No PCR sequence variant in the evaluated samples.")
+else:
+    fig, ax = plt.subplots(figsize=(8, 0.35 * len(variants) + 1.8))
+    colours = {"paper": "#7570b3", "conventional": "#1b9e77", "noisy_or": "#d95f02"}
+    offsets = {"paper": -0.22, "conventional": 0, "noisy_or": 0.22}
+    for m in METHODS:
+        tied, correct = f"{m}_tied", f"{m}_correct"
+        if tied not in variants:
+            continue
+        x = pd.to_numeric(variants[tied], errors="coerce")
+        ok = variants[correct].astype("boolean")
+        y = np.arange(len(variants)) + offsets[m]
+        for filled in (True, False):
+            sel = (ok == filled).fillna(False).to_numpy() & x.notna().to_numpy()
+            ax.scatter(x[sel], y[sel], s=40, marker="o", edgecolor=colours[m], linewidth=1.3,
+                       facecolor=colours[m] if filled else "white",
+                       label=f"{METHOD_LABEL[m]}: {'correct' if filled else 'wrong'}")
+    ax.set_xscale("log")
+    ax.set_yticks(range(len(variants)))
+    ax.set_yticklabels([f"{r.pcr_variant} ({r.Sample_ID})" for r in variants.itertuples()], fontsize=7)
+    ax.invert_yaxis()
+    ax.set_xlabel("Number of variants reported as best (log; 1 = resolved)")
+    med = "; ".join(f"{METHOD_LABEL[r.method].split(' (')[0]}: accuracy {r.variant_accuracy:.0%}, median {r.median_variants_reported:g} reported"
+                    for r in metrics.itertuples() if not np.isnan(r.median_variants_reported))
+    ax.set_title(f"Variant calls: correct (filled) or wrong (open) against how many variants were reported\n{med}", fontsize=8)
+    ax.legend(fontsize=6, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+    fig.savefig(out.variant_resolution, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+###
+### 6. UpSet: which sample-family pairs truth and each method call positive
+###
+
+sets = {"PCR/NGS": calls["truth"], **{METHOD_LABEL[m].split(" (")[0]: calls[m] for m in METHODS}}
+names = list(sets)
+membership = pd.DataFrame(sets).astype(bool)
+membership = membership[membership.any(axis=1)]
+if membership.empty:
+    placeholder(out.upset, "No positive call in any method.")
+else:
+    combos = membership.value_counts().sort_values(ascending=False)
+    fig, (ax_bar, ax_dots) = plt.subplots(2, 1, figsize=(max(5, 0.7 * len(combos) + 2.5), 4.2),
+                                          gridspec_kw={"height_ratios": [2, 1.1]}, sharex=True)
+    x = np.arange(len(combos))
+    colour = ["#1b9e77" if c[0] else "#d73027" for c in combos.index]   # with or without PCR support
+    ax_bar.bar(x, combos.to_numpy(), color=colour)
+    for xi, v in zip(x, combos.to_numpy()):
+        ax_bar.text(xi, v, str(v), ha="center", va="bottom", fontsize=7)
+    ax_bar.set_ylabel("Sample-family pairs")
+    ax_bar.set_title("Positive calls shared between PCR/NGS and the methods\n(green: confirmed by PCR/NGS, red: "
+                     "not; a column without PCR/NGS is a false positive, PCR/NGS alone a family no method found)", fontsize=8)
+    for side in ("top", "right"):
+        ax_bar.spines[side].set_visible(False)
+    for j, combo in enumerate(combos.index):
+        on = [i for i, flag in enumerate(combo) if flag]
+        ax_dots.scatter([j] * len(names), range(len(names)), color="#dddddd", s=40)
+        ax_dots.scatter([j] * len(on), on, color="black", s=40)
+        if len(on) > 1:
+            ax_dots.plot([j, j], [min(on), max(on)], color="black", linewidth=1.5)
+    ax_dots.set_yticks(range(len(names))); ax_dots.set_yticklabels(names, fontsize=8)
+    ax_dots.invert_yaxis()
+    ax_dots.set_xticks([])
+    for side in ax_dots.spines.values():
+        side.set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out.upset, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+###
+### 7. Does the posterior add anything to counting family peptides?
+###
+
+fig, ax = plt.subplots(figsize=(6.5, 4.5))
+rng7 = np.random.default_rng(7)
+d = calls[calls["proteins_in_graph"] > 0]
+for present, colour, label in [(True, "#1b9e77", "present (PCR/NGS)"), (False, "#d73027", "absent (PCR/NGS)")]:
+    e = d[d["truth"] == present]
+    ax.scatter(e["family_peptides"] + rng7.uniform(-0.2, 0.2, len(e)), e["max_posterior"] + rng7.uniform(-0.01, 0.01, len(e)),
+               s=24, alpha=0.75, color=colour, label=label)
+ax.axhline(threshold, color="grey", linestyle=":", linewidth=1)
+ax.axvline(min_peptides - 0.5, color="grey", linestyle="--", linewidth=1)
+ax.set_xscale("symlog", linthresh=1)
+ax.set_xlabel("Family-specific peptides (conventional evidence, symlog)")
+ax.set_ylabel("Highest posterior in the family")
+ax.set_title(f"Family calls: posterior against family-specific peptides\n(dotted: posterior threshold {threshold}, "
+             f"dashed: ≥ {min_peptides} peptides; upper left = found only by Noisy-OR)", fontsize=9)
+ax.legend(fontsize=7, loc="lower right")
+fig.savefig(out.posterior_vs_peptides, dpi=200, bbox_inches="tight")
 plt.close(fig)
 print("Evaluation written")

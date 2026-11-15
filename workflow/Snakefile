@@ -24,27 +24,19 @@ localrules: download_pass1_db, download_diaumpire, download_msfragger_split_scri
 rule all:
 	default_target: True
 	input:
-		os.path.join(config["results_dir"], "visualizations/amr_family_heatmap.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_class_distribution.png"),
-		os.path.join(config["results_dir"], "visualizations/local_factor_graph.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_class_distribution_log.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_family_heatmap_clean.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_variants_per_species.csv"),
-		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_clean.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_heatmap_per_sample.png"),
-		os.path.join(config["results_dir"], "visualizations/amr_isoform_heatmap_per_sample.png"),
-		# Only the gene families of interest, and all visualisations with descriptions in one HTML file
-		os.path.join(config["results_dir"], "visualizations/foi_posterior_heatmap.png"),
+		# All visualisations with descriptions in one HTML file (pulls in every plot rule)
 		os.path.join(config["results_dir"], "visualizations/amr_report.html"),
 		os.path.join(config["results_dir"], "inference/master_summary_report.txt"),
 		# Aim 1 results of all methods, unless the metadata TaxIDs are used instead
-		[] if USE_METADATA_FOR_AIM2 else os.path.join(config["results_dir"], "species_id/summary.tsv")
+		[] if USE_METADATA_FOR_AIM2 else os.path.join(config["results_dir"], "species_id/summary.tsv"),
+		[] if USE_METADATA_FOR_AIM2 else list(SPECIES_PLOTS.values())
 
 
 # Aim 1 only: species identification of every sample, run with: snakemake --use-conda -c 8 species_id
 rule species_id:
 	input:
-		os.path.join(config["results_dir"], "species_id/summary.tsv")
+		os.path.join(config["results_dir"], "species_id/summary.tsv"),
+		list(SPECIES_PLOTS.values())
 
 
 # Aims 2 + 3 only: AMR inference, visualisations and the HTML report
@@ -57,7 +49,8 @@ rule amr_report:
 # Aim 1: species identification (DIA-Umpire / MSFragger-DIA + Philosopher), skipped for metadata.use_for_aim2
 rule aim1:
 	input:
-		os.path.join(config["results_dir"], "species_id/summary.tsv")
+		os.path.join(config["results_dir"], "species_id/summary.tsv"),
+		list(SPECIES_PLOTS.values())
 
 
 # Aim 2: targeted DIA-NN search, peptide-protein graph and Noisy-OR posteriors of every sample
