@@ -12,7 +12,7 @@ data_dir: "resources/data"
 #   "raw" -> Thermo {sample}.raw, converted to mzML (ThermoRawFileParser) for Aim 1 and DIA-NN
 #   "d"   -> Bruker timsTOF {sample}.d folders (diaPASEF), no conversion: Aim 1 uses diaTracer instead of
 #            DIA-Umpire/MSFragger-DIA (species_id: dia_to_dda is ignored), DIA-NN reads the .d directly
-input_format: "d"
+input_format: "raw"
 
 # Directory where all intermediate and final results will be saved:
 results_dir: "results"
@@ -158,7 +158,7 @@ amr_visualization:
 
 evaluation:
   # Supplementary table 1 of the study, "" = no evaluation
-  paper_supplement: "1-s2.0-S1535947626000356-mmc1.xlsx"
+  paper_supplement: "resources/paper_table/1-s2.0-S1535947626000356-mmc1.xlsx"
   # Conventional call on this pipeline's search, as rawDIAtect in the study: min. peptides that only map
   # to proteins of the family
   min_family_peptides: 3
