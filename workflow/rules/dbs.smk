@@ -52,7 +52,7 @@ rule process_crap:
         mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
         
         TMP_CRAP=$(mktemp)
-        curl -L -f --connect-timeout 30 --max-time 300 --retry 3 \
+        curl --noproxy "*" -L -f --connect-timeout 30 --max-time 300 --retry 3 \
             "{params.url}" -o "$TMP_CRAP" 2> "{log}"
             
         awk -v p="{params.prefix}" '/^>/ {{print ">" p substr($0,2)}} !/^>/ {{print}}' "$TMP_CRAP" > "{output}"
