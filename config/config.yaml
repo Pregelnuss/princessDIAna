@@ -19,7 +19,7 @@ results_dir: "results"
 
 # If a reference database already exists, name it as follows and put into the directory:
 # If there is none, it will be automatically downloaded, settings for that below (DATABASES)
-user_final_db: "resources/dbs/final_db.fasta"
+user_final_db: "" #"resources/dbs/final_db.fasta"
 
 # Sample metadata (TSV with the columns Sample_ID and Confirmed_TaxID), optional.
 # file: "" -> no metadata, the species is always identified by Aim 1 (SPECIES IDENTIFICATION below)
@@ -27,7 +27,7 @@ user_final_db: "resources/dbs/final_db.fasta"
 # use_for_aim2: false -> the metadata is only used to check the Aim 1 results (species_id/summary.tsv)
 metadata:
   file: "resources/metadata/sample_metadata.tsv"
-  use_for_aim2: false
+  use_for_aim2: true
 
 ###
 ### DATABASES
@@ -210,8 +210,8 @@ species_id:
   #   "both"          -> run both (for comparison), aim2_source decides which one is used for pass 2
   # Only for input_format: "raw". timsTOF .d data always uses diaTracer (pseudo-MS/MS from diaPASEF, the
   # timsTOF counterpart of DIA-Umpire), searched by MSFragger in DDA mode with msfragger_diatracer_params.
-  dia_to_dda: "both"
-  aim2_source: "diaumpire"
+  dia_to_dda: "msfragger_dia"
+  aim2_source: "msfragger_dia"
 
   # Pass-1 database:
   #   "swissprot_bacteria"  -> reviewed UniProt entries of the TaxIDs below
@@ -219,8 +219,8 @@ species_id:
   #                            of the TaxIDs below. Sizes (UniProt 2026): TaxID 2 (all bacteria) ~74 million
   #                            proteins, 1224 (Pseudomonadota) ~28 million -> narrow the TaxIDs down, e.g. to
   #                            the genera of interest; Swiss-Prot bacteria is ~340,000 proteins.
-  pass1_db: "swissprot_bacteria"
-  pass1_taxids: [2]   # 2 = Bacteria
+  pass1_db: "reference_proteomes"
+  pass1_taxids: [1350, 1279, 570, 470, 202950, 287, 2994495, 547, 561, 620, 544, 581, 583, 613, 590]   # 2 = Bacteria (if db is swissprot_bacteria)
 
   # Taxon calling:
   rank: "species"               # taxonomic rank the OX= TaxIDs are summarised at
