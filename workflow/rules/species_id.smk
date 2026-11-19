@@ -490,3 +490,39 @@ rule visualize_species_id:
         "../envs/visualization.yaml"
     script:
         "../scripts/visualize_species_id.py"
+
+
+# Aim 1 report: summary, databases and search settings from the config, the species plots
+# (sections: config reports: species_id). The sections JSON feeds the final report.
+SPECIES_REPORT = os.path.join(RESULTS, "visualizations/species_id_report.html")
+SPECIES_REPORT_SECTIONS = os.path.join(RESULTS, "visualizations/report_parts/species_id.json")
+
+rule species_id_report:
+    input:
+        summary=os.path.join(SPECIES_ID, "summary.tsv"),
+        **{k: v for k, v in SPECIES_PLOTS.items()},
+        pass1_target=PASS1_TARGET,
+        pass1_db=PASS1_DB,
+        nodes=os.path.join(TAXDUMP, "nodes.dmp"),
+        names=os.path.join(TAXDUMP, "names.dmp"),
+        merged=os.path.join(TAXDUMP, "merged.dmp")
+    output:
+        html=SPECIES_REPORT,
+        sections=SPECIES_REPORT_SECTIONS
+    log:
+        "logs/species_id/species_id_report.log"
+    conda:
+        "../envs/visualization.yaml"
+    params:
+        toggles=config.get("reports", {}).get("species_id", {}),
+        species_id=config["species_id"],
+        methods=SPECIES_ID_METHODS,
+        aim2_method=AIM2_METHOD,
+        use_metadata_for_aim2=USE_METADATA_FOR_AIM2,
+        input_format=INPUT_FORMAT,
+        tools=config["tools"],
+        uniprot_url=config["uniprot"]["base_url"],
+        params_files={m: config["species_id"][{"diaumpire": "msfragger_dda_params", "msfragger_dia": "msfragger_dia_params",
+                                               "diatracer": "msfragger_diatracer_params"}[m]] for m in SPECIES_ID_METHODS}
+    script:
+        "../scripts/report_species_id.py"

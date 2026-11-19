@@ -1,5 +1,13 @@
+import re
+
 VIS = os.path.join(config["results_dir"], "visualizations")
 AMR_VIS = config["amr_visualization"]
+REPORTS_CFG = config.get("reports", {}) or {}
+# Heatmaps with samples on the x-axis put them on the y-axis from this many samples on (if wider than tall)
+VERTICAL_FROM = REPORTS_CFG.get("vertical_from_samples", 15)
+# Extra sets of families with their own plots: {path name: (config name, family entries)}
+FAMILY_SUBSETS = {re.sub(r"[^A-Za-z0-9]+", "_", str(k)).strip("_"): (str(k), v)
+                  for k, v in (AMR_VIS.get("family_subsets") or {}).items()}
 EDGES = expand(os.path.join(config["results_dir"], "inference/{sample}_edges.parquet"), sample=SAMPLES)
 REPORTS = expand(os.path.join(config["results_dir"], "inference/{sample}_final_amr_report.parquet"), sample=SAMPLES)
 
@@ -19,7 +27,8 @@ rule visualize_amr_results:
 		factor_graph=os.path.join(VIS, "local_factor_graph.png"),
 		detections_table=os.path.join(VIS, "amr_detections_per_sample.tsv")
 	params:
-		threshold=AMR_VIS["posterior_threshold"]
+		threshold=AMR_VIS["posterior_threshold"],
+		vertical_from_samples=VERTICAL_FROM
 	log:
 		os.path.join(config["results_dir"], "logs/visualizations/visualize_amr.log")
 	conda:
@@ -49,9 +58,46 @@ rule visualize_families_of_interest:
 		threshold=AMR_VIS["posterior_threshold"],
 		max_isoforms=AMR_VIS["max_isoforms"],
 		max_graph_proteins=AMR_VIS["max_graph_proteins"],
-		equivalent_residues=config["inference"]["equivalent_residues"]
+		equivalent_residues=config["inference"]["equivalent_residues"],
+		vertical_from_samples=VERTICAL_FROM
 	log:
 		os.path.join(config["results_dir"], "logs/visualizations/families_of_interest.log")
+	conda:
+		"../envs/visualization.yaml"
+	script:
+		"../scripts/visualize_families_of_interest.py"
+
+
+# The same plots for each family subset (amr_visualization: family_subsets), e.g. only van and mecA
+SUBSET_VIS = os.path.join(VIS, "subsets/{subset}")
+
+rule visualize_family_subset:
+	input:
+		master_report=os.path.join(config["results_dir"], "inference/master_amr_report.parquet"),
+		edges=EDGES,
+		reports=REPORTS,
+		card_fasta=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta")
+	output:
+		posterior_heatmap=os.path.join(SUBSET_VIS, "posterior_heatmap.png"),
+		isoform_heatmap=os.path.join(SUBSET_VIS, "isoform_heatmap.png"),
+		peptide_evidence=os.path.join(SUBSET_VIS, "peptide_evidence.png"),
+		resolution=os.path.join(SUBSET_VIS, "isoform_resolution.png"),
+		abundance=os.path.join(SUBSET_VIS, "abundance.png"),
+		detections=os.path.join(SUBSET_VIS, "detections.tsv"),
+		factor_graphs=directory(os.path.join(SUBSET_VIS, "factor_graphs")),
+		coverage=directory(os.path.join(SUBSET_VIS, "coverage"))
+	wildcard_constraints:
+		subset="|".join(map(re.escape, FAMILY_SUBSETS)) or "no_subsets"
+	params:
+		families=lambda wildcards: FAMILY_SUBSETS[wildcards.subset][1],
+		set_label=lambda wildcards: FAMILY_SUBSETS[wildcards.subset][0] + " families",
+		threshold=AMR_VIS["posterior_threshold"],
+		max_isoforms=AMR_VIS["max_isoforms"],
+		max_graph_proteins=AMR_VIS["max_graph_proteins"],
+		equivalent_residues=config["inference"]["equivalent_residues"],
+		vertical_from_samples=VERTICAL_FROM
+	log:
+		os.path.join(config["results_dir"], "logs/visualizations/family_subset_{subset}.log")
 	conda:
 		"../envs/visualization.yaml"
 	script:
@@ -125,7 +171,8 @@ rule evaluate_vs_paper:
 	params:
 		threshold=AMR_VIS["posterior_threshold"],
 		min_family_peptides=config["evaluation"]["min_family_peptides"],
-		families=config["evaluation"]["families"]
+		families=config["evaluation"]["families"],
+		vertical_from_samples=VERTICAL_FROM
 	log:
 		os.path.join(config["results_dir"], "logs/evaluation/evaluate_vs_paper.log")
 	conda:
@@ -134,9 +181,28 @@ rule evaluate_vs_paper:
 		"../scripts/evaluate_vs_paper.py"
 
 
-# All visualisations with a short description in one self-contained HTML file. Aim 1 plots are included
-# when Aim 1 ran (metadata: use_for_aim2: false), the evaluation when evaluation: paper_supplement is set.
+# AMR report: all AMR visualisations with a short description in one self-contained HTML file, plus the
+# targeted databases and settings (sections: config reports: amr). The evaluation is included when
+# evaluation: paper_supplement is set. Aim 1 has its own report (species_id_report in species_id.smk).
 AIM1_RAN = not USE_METADATA_FOR_AIM2
+AMR_REPORT = os.path.join(VIS, "amr_report.html")
+AMR_REPORT_SECTIONS = os.path.join(VIS, "report_parts/amr.json")
+FINAL_REPORT = os.path.join(VIS, "final_report.html")
+
+
+def subset_outputs():
+	out = {}
+	for name in FAMILY_SUBSETS:
+		for key in ["posterior_heatmap", "isoform_heatmap", "peptide_evidence", "resolution", "abundance", "detections"]:
+			path = getattr(rules.visualize_family_subset.output, key)
+			out[f"subset_{name}_{key}"] = path.replace("{subset}", name)
+	return out
+
+
+def targeted_dbs(wildcards):
+	"""The targeted database of every species, known once the TaxIDs are (checkpoint)."""
+	return sorted({os.path.join(config["results_dir"], f"dbs/consolidated_{get_taxid(s)}.fasta") for s in SAMPLES})
+
 
 rule report_visualizations:
 	input:
@@ -150,16 +216,41 @@ rule report_visualizations:
 		graph_overview=rules.visualize_graph.output.overview,
 		graph_stats=rules.visualize_graph.output.stats,
 		bp_convergence=rules.visualize_graph.output.convergence,
+		targeted_dbs=targeted_dbs,
 		**({f"eval_{k}": v for k, v in rules.evaluate_vs_paper.output.items()} if EVALUATE else {}),
-		**({f"species_{k}": v for k, v in SPECIES_PLOTS.items()} if AIM1_RAN else {})
+		**subset_outputs()
 	output:
-		html=os.path.join(VIS, "amr_report.html")
+		html=AMR_REPORT,
+		sections=AMR_REPORT_SECTIONS
 	params:
+		toggles=REPORTS_CFG.get("amr", {}),
 		families=AMR_VIS["families_of_interest"],
-		threshold=AMR_VIS["posterior_threshold"]
+		subsets={name: entries for name, entries in FAMILY_SUBSETS.values()},
+		threshold=AMR_VIS["posterior_threshold"],
+		inference=config["inference"],
+		diann=config["diann"],
+		card=config["card"],
+		crap=config["crap"],
+		crap_prefix=config["crap"]["prefix"],
+		max_reference_proteomes=config["species_id"]["max_reference_proteomes"]
 	log:
 		os.path.join(config["results_dir"], "logs/visualizations/report.log")
 	conda:
 		"../envs/visualization.yaml"
 	script:
 		"../scripts/report_visualizations.py"
+
+
+# Final report: the Aim 1 report (when Aim 1 ran) and the AMR report in one HTML file
+rule final_report:
+	input:
+		amr=AMR_REPORT_SECTIONS,
+		**({"species_id": SPECIES_REPORT_SECTIONS} if AIM1_RAN else {})
+	output:
+		html=FINAL_REPORT
+	log:
+		os.path.join(config["results_dir"], "logs/visualizations/final_report.log")
+	conda:
+		"../envs/visualization.yaml"
+	script:
+		"../scripts/report_final.py"

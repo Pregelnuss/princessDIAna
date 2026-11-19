@@ -1,20 +1,22 @@
 """
-All AMR visualisations in one self-contained HTML file (images embedded), each with a short description
-of what it shows and how to read it.
+AMR report (Aims 2 + 3): all AMR visualisations in one self-contained HTML file (images embedded), each
+with a short description of what it shows and how to read it, plus the targeted databases and settings.
+The sections are also written as JSON for the final report. Which sections are included: config
+reports: amr. The species identification (Aim 1) has its own report.
 """
-import base64
-import html
 import os
+import re
 import sys
-from datetime import datetime
 
 import pandas as pd
 
-from amr_plotting import slug
+from amr_plotting import parse_families, slug
+from report_html import Toggles, esc, fasta_summary, image, key_value_table, render, save_sections, table
 
 sys.stderr = sys.stdout = open(snakemake.log[0], "w")
 
-threshold = snakemake.params.threshold
+inp, p = snakemake.input, snakemake.params
+threshold = p.threshold
 
 # (input name, title, description) in report order
 FIGURES = [
@@ -72,21 +74,6 @@ FIGURES = [
     ]),
 ]
 
-SPECIES_FIGURES = [
-    ("species_overview", "Dominant taxon per sample",
-     "Species-specific peptides of the dominant taxon (bar) and of the runner-up (tick) per sample and method, "
-     "with the dominant taxon's share of all species-specific peptides. Orange bars are not confident "
-     "(config: species_id: min_specific_peptides / min_fraction)."),
-    ("species_agreement", "Agreement with the metadata",
-     "Taxon inferred per sample and method against the metadata. Green: agrees (same taxon, or one lies in the "
-     "lineage of the other, e.g. species vs. species complex); red: disagrees; grey: sample not in the metadata."),
-    ("species_mismatches", "Disagreeing samples",
-     "Every sample and method that disagrees with the metadata: its top taxa by species-specific peptides, with "
-     "the inferred taxon in red and the metadata taxon in green (appended with its rank when it is not among the "
-     "top). A metadata taxon with almost no evidence points to a sample mix-up or wrong metadata; one close "
-     "behind the inferred taxon to closely related species the pass-1 database cannot separate."),
-]
-
 EVAL_FIGURES = [
     ("eval_performance", "Performance per method",
      "Sensitivity and specificity of the AMR gene family calls and accuracy of the variant calls against "
@@ -119,150 +106,182 @@ EVAL_FIGURES = [
 ]
 
 
-def image(path):
-    with open(path, "rb") as f:
-        return f'<img src="data:image/png;base64,{base64.b64encode(f.read()).decode()}" alt="{html.escape(os.path.basename(path))}">'
+
+# The family subsets (amr_visualization: family_subsets) get the plots of the families of interest
+SUBSET_FIGURES = ["posterior_heatmap", "resolution", "isoform_heatmap", "peptide_evidence", "abundance"]
+FOI_DESCRIPTIONS = {name: (title, description) for name, title, description in FIGURES[0][1]}
+
+KNOWN = (["overview", "databases", "evaluation", "graph", "bp_convergence", "factor_graphs", "coverage", "detections",
+          "amr_detections", "subset_detections"]
+         + [name for _, figures in FIGURES for name, _, _ in figures] + [name for name, _, _ in EVAL_FIGURES]
+         + [f"subset_{name}" for name in SUBSET_FIGURES])
+on = Toggles(p.toggles, KNOWN, "amr")
 
 
-def table(df, max_rows=200):
-    note = f"<p class='note'>First {max_rows} of {len(df)} rows, see the TSV for all.</p>" if len(df) > max_rows else ""
-    return df.head(max_rows).to_html(index=False, na_rep="", float_format=lambda x: f"{x:.3f}", border=0) + note
+def families_list(entries):
+    return "".join(f"<li><b>{esc(label)}</b>: {esc(', '.join(patterns))}</li>" for label, patterns in parse_families(entries))
 
 
 sections = []
-toc = []
+
+def add(key, title, body):
+    if on(key):
+        sections.append({"id": key, "title": title, "body": body})
+
 
 # Overview: samples and settings
-detections = pd.read_csv(snakemake.input.foi_detections, sep="\t", dtype={"Sample_ID": str})
-summary = pd.read_csv(snakemake.input.sample_summary, sep="\t", dtype={"Sample_ID": str})
-families = "".join(
-    f"<li><b>{html.escape(str(label))}</b>: {html.escape(', '.join(map(str, p if isinstance(p, list) else [p])))}</li>"
-    for entry in snakemake.params.families
-    for label, p in (entry.items() if isinstance(entry, dict) else [(entry, entry)]))
-species = pd.read_csv(snakemake.input.sample_species, sep="\t", dtype=str).fillna("")
-overview = (f"<p>{detections['Sample_ID'].nunique()} samples, AMR proteins count as detected from a posterior of "
-            f"{threshold} on. Families of interest and the patterns they are matched with (case-insensitive: "
-            "gene name prefix or CARD AMR gene family):</p>"
-            f"<ul>{families}</ul>"
-            "<h3>Species per sample</h3><p>Used for the labels of all plots: the metadata if the sample is listed "
-            "there, otherwise the Aim 1 result (Species_Source).</p>" + table(species) +
-            f"<h3>AMR proteins per sample</h3>{table(summary)}")
-sections.append(("overview", "Overview", overview))
+detections = pd.read_csv(inp.foi_detections, sep="\t", dtype={"Sample_ID": str})
+summary = pd.read_csv(inp.sample_summary, sep="\t", dtype={"Sample_ID": str})
+species = pd.read_csv(inp.sample_species, sep="\t", dtype=str).fillna("")
+subsets = "".join(f"<li><b>{esc(name)}</b>: {esc(', '.join(label for label, _ in parse_families(entries)))}</li>"
+                  for name, entries in p.subsets.items())
+add("overview", "Overview",
+    f"<p>{detections['Sample_ID'].nunique()} samples, AMR proteins count as detected from a posterior of "
+    f"{threshold} on. Families of interest and the patterns they are matched with (case-insensitive: "
+    "gene name prefix or CARD AMR gene family):</p>"
+    f"<ul>{families_list(p.families)}</ul>"
+    + (f"<p>Family subsets with their own plots (amr_visualization: family_subsets):</p><ul>{subsets}</ul>" if subsets else "")
+    + "<h3>Species per sample</h3><p>Used for the labels of all plots and for the targeted database: the metadata "
+      "if the sample is listed there, otherwise the Aim 1 result (Species_Source).</p>" + table(species)
+    + f"<h3>AMR proteins per sample</h3>{table(summary)}")
 
-# Species identification (Aim 1), when it ran
-if "species_overview" in snakemake.input.keys():
-    sections.append(("species_id", "Species identification (Aim 1)",
-                     "<p>Dominant taxon per sample from the pass-1 search (results/species_id/summary.tsv)"
-                     + (", compared with the metadata." if "species_agreement" in snakemake.input.keys() else
-                        "; no metadata to compare with.") + "</p>"))
-    for name, title, description in SPECIES_FIGURES:
-        if name in snakemake.input.keys():
-            sections.append((name, f"Aim 1: {title}", f"<p>{html.escape(description)}</p>{image(snakemake.input[name])}"))
-    if "species_mismatch_table" in snakemake.input.keys():
-        mism = pd.read_csv(snakemake.input.species_mismatch_table, sep="\t", dtype=str)
-        if len(mism):
-            sections.append(("species_mismatch_table", "Aim 1: disagreeing samples (numbers)", table(mism)))
+
+# Targeted databases (one per TaxID) and the settings of the search and the inference
+if on("databases"):
+    def source(header):
+        if header.startswith(p.crap_prefix):
+            return "cRAP"
+        return "CARD" if "ARO:" in header else "proteome (UniProt)"
+
+    rows = []
+    for path in inp.targeted_dbs:
+        taxid = re.search(r"consolidated_(\w+)\.fasta$", path).group(1)
+        log = os.path.join("logs", "species_id", f"fetch_reference_proteome_{taxid}.log")
+        proteomes = []
+        if os.path.exists(log):
+            with open(log) as f:
+                proteomes = [m.group(1) for m in (re.match(r"Downloading (.+)$", l.strip()) for l in f) if m]
+        of_taxid = species[species["Species_TaxID"] == taxid]
+        rows.append({"TaxID": taxid, "Species": of_taxid["full_species_name"].iloc[0] if len(of_taxid) else "",
+                     "Samples": len(of_taxid),
+                     "Proteins (after removing duplicate sequences)": fasta_summary(path, source),
+                     "UniProt proteome(s)": "; ".join(proteomes) or "(see fetch_reference_proteome log)",
+                     "FASTA": path})
+    inference = p.inference
+    body = ("<p>Per identified species, the targeted database is its UniProt reference proteome(s) + CARD + cRAP, "
+            "with duplicate sequences removed (the CARD header is kept). The spectral library is predicted from it "
+            "and the DIA-NN search gets it as --fasta.</p>" + table(pd.DataFrame(rows)) +
+            "<h3>Database settings</h3>" + key_value_table([
+                ("Reference proteomes per taxon", f"{p.max_reference_proteomes} (0 = all), most complete (BUSCO) first"),
+                ("CARD", f"{p.card['url']}, " + ("protein homolog models only" if p.card["only_homolog_models"]
+                                                 else "all protein models")),
+                ("cRAP", f"{p.crap['url']}, headers prefixed with {p.crap_prefix}"),
+            ]) +
+            "<h3>DIA-NN</h3>" + key_value_table([
+                ("Version", f"{p.diann['zip_name']} (release {p.diann['release_tag']})"),
+                ("Library (in silico digest, predicted)", p.diann["library_args"]),
+                ("Search", "--lib <library> --fasta <targeted database> --qvalue 0.01"),
+            ]) +
+            "<h3>Peptide-protein graph and Noisy-OR inference</h3>" + key_value_table([
+                ("Equivalent residues", ", ".join(inference["equivalent_residues"]) or "none"),
+                ("Indistinguishable proteins grouped", inference["group_indistinguishable"]),
+                ("Implementation", inference["noisy_or"]),
+                ("Prior / leak / inhibition", f"{inference['prior']} / {inference['leak_probability']} / "
+                                              f"{inference['inhibition_probability']}"),
+                ("Damping / tolerance / max. iterations", f"{inference['damping']} / {inference['tolerance']} / "
+                                                          f"{inference['max_iterations']}"),
+                ("Detection threshold", f"posterior ≥ {threshold}"),
+            ]))
+    sections.append({"id": "databases", "title": "Databases and settings", "body": body})
+
 
 # Comparison with the original study, when the rule ran (evaluation: paper_supplement)
-if "eval_metrics" in snakemake.input.keys():
-    metrics = pd.read_csv(snakemake.input.eval_metrics, sep="\t")
-    variant_calls = pd.read_csv(snakemake.input.eval_variant_calls, sep="\t", dtype={"Sample_ID": str})
-    body = ("<p>Comparison with Blumenscheit et al. 2026 (Mol Cell Proteomics 25(4) 101539), whose supplementary "
-            "tables S8/S9 hold the PCR/NGS truth and the study's MS results per isolate.</p>"
-            + table(metrics) + "<h3>Variants</h3>" + table(variant_calls))
-    sections.append(("evaluation", "Evaluation against the original study", body))
+if "eval_metrics" in inp.keys():
+    metrics = pd.read_csv(inp.eval_metrics, sep="\t")
+    variant_calls = pd.read_csv(inp.eval_variant_calls, sep="\t", dtype={"Sample_ID": str})
+    add("evaluation", "Evaluation against the original study",
+        "<p>Comparison with Blumenscheit et al. 2026 (Mol Cell Proteomics 25(4) 101539), whose supplementary "
+        "tables S8/S9 hold the PCR/NGS truth and the study's MS results per isolate.</p>"
+        + table(metrics) + "<h3>Variants</h3>" + table(variant_calls))
     for name, title, description in EVAL_FIGURES:
-        sections.append((name, f"Evaluation: {title}",
-                         f"<p>{html.escape(description)}</p>{image(snakemake.input[name])}"))
+        add(name, f"Evaluation: {title}", f"<p>{esc(description)}</p>{image(inp[name])}")
 
-graph_stats = pd.read_csv(snakemake.input.graph_stats, sep="\t", dtype={"Sample_ID": str})
-sections.append(("graph", "Peptide-protein graph and posteriors",
-                 "<p>(a) How many proteins each identified peptide maps to: peptides mapping to more than one protein "
-                 "are the ambiguity the inference has to resolve. (b) Connected components of the graph: proteins "
-                 "linked by shared peptides compete for the same evidence; AMR isoform families form the large "
-                 "components. (c) Posteriors of proteome, CARD and cRAP proteins over all samples.</p>"
-                 + image(snakemake.input.graph_overview) + table(graph_stats)))
-sections.append(("bp_convergence", "Belief propagation convergence",
-                 "<p>Largest change of any posterior per iteration and sample. The run is converged when the curve "
-                 "drops below the tolerance; a plateau or oscillation above it means the posteriors are not final "
-                 "(increase inference: damping or max_iterations).</p>" + image(snakemake.input.bp_convergence)))
+graph_stats = pd.read_csv(inp.graph_stats, sep="\t", dtype={"Sample_ID": str})
+add("graph", "Peptide-protein graph and posteriors",
+    "<p>(a) How many proteins each identified peptide maps to: peptides mapping to more than one protein "
+    "are the ambiguity the inference has to resolve. (b) Connected components of the graph: proteins "
+    "linked by shared peptides compete for the same evidence; AMR isoform families form the large "
+    "components. (c) Posteriors of proteome, CARD and cRAP proteins over all samples.</p>"
+    + image(inp.graph_overview) + table(graph_stats))
+add("bp_convergence", "Belief propagation convergence",
+    "<p>Largest change of any posterior per iteration and sample. The run is converged when the curve "
+    "drops below the tolerance; a plateau or oscillation above it means the posteriors are not final "
+    "(increase inference: damping or max_iterations).</p>" + image(inp.bp_convergence))
 
 for group, figures in FIGURES:
     for name, title, description in figures:
-        anchor = name
-        body = f"<p>{html.escape(description)}</p>{image(snakemake.input[name])}"
-        sections.append((anchor, f"{group}: {title}", body))
+        add(name, f"{group}: {title}", f"<p>{esc(description)}</p>{image(inp[name])}")
+
+
+def detail_blocks(directory, rows, with_posterior):
+    blocks = []
+    for row in rows.sort_values(["Family_Group", "Species", "Sample_ID"]).itertuples(index=False):
+        path = os.path.join(directory, f"{slug(row.Sample_ID)}__{slug(row.Family_Group)}.png")
+        if os.path.exists(path):
+            extra = f", P = {row.Best_Posterior:.2f}" if with_posterior else ""
+            blocks.append(f"<details><summary>{esc(row.Family_Group)}: {esc(row.Best_Gene)} in {esc(row.Sample_ID)} "
+                          f"({esc(row.Species)}){extra}</summary>{image(path)}</details>")
+    return blocks
+
 
 # Factor graphs of the families of interest: the detected ones embedded, the rest listed
-graph_dir = snakemake.input.factor_graphs
 hc = detections[detections["Best_Posterior"] >= threshold]
-blocks = []
-for row in hc.sort_values(["Family_Group", "Species", "Sample_ID"]).itertuples(index=False):
-    path = os.path.join(graph_dir, f"{slug(row.Sample_ID)}__{slug(row.Family_Group)}.png")
-    if os.path.exists(path):
-        blocks.append(f"<details><summary>{html.escape(row.Family_Group)}: {html.escape(str(row.Best_Gene))} "
-                      f"in {html.escape(row.Sample_ID)} ({html.escape(row.Species)}), P = {row.Best_Posterior:.2f}"
-                      f"</summary>{image(path)}</details>")
-n_other = len([f for f in os.listdir(graph_dir) if f.endswith(".png")]) - len(blocks)
-graphs = ("<p>Local factor graph of the best protein of every family of interest in every sample where it reaches "
-          f"a posterior of at least {threshold} (click to open). Squares are proteins coloured by posterior, the red "
-          "frame marks the protein; circles are its peptides (dark: low PEP, orange frame: shared). The graph shows "
-          "which other proteins compete for the same peptides." +
-          (f" {n_other} further graphs of families below the threshold are in <code>{html.escape(graph_dir)}</code>."
-           if n_other > 0 else "") + "</p>" + ("".join(blocks) or "<p>None above the threshold.</p>"))
-sections.append(("factor_graphs", "Families of interest: local factor graphs", graphs))
+if on("factor_graphs"):
+    graph_dir = inp.factor_graphs
+    blocks = detail_blocks(graph_dir, hc, True)
+    n_other = len([f for f in os.listdir(graph_dir) if f.endswith(".png")]) - len(blocks)
+    sections.append({"id": "factor_graphs", "title": "Families of interest: local factor graphs", "body":
+        "<p>Local factor graph of the best protein of every family of interest in every sample where it reaches "
+        f"a posterior of at least {threshold} (click to open). Squares are proteins coloured by posterior, the red "
+        "frame marks the protein; circles are its peptides (dark: low PEP, orange frame: shared). The graph shows "
+        "which other proteins compete for the same peptides." +
+        (f" {n_other} further graphs of families below the threshold are in <code>{esc(graph_dir)}</code>."
+         if n_other > 0 else "") + "</p>" + ("".join(blocks) or "<p>None above the threshold.</p>")})
 
-cov_dir = snakemake.input.coverage
-blocks = []
-for row in hc.sort_values(["Family_Group", "Species", "Sample_ID"]).itertuples(index=False):
-    path = os.path.join(cov_dir, f"{slug(row.Sample_ID)}__{slug(row.Family_Group)}.png")
-    if os.path.exists(path):
-        blocks.append(f"<details><summary>{html.escape(row.Family_Group)}: {html.escape(str(row.Best_Gene))} "
-                      f"in {html.escape(row.Sample_ID)} ({html.escape(row.Species)})</summary>{image(path)}</details>")
-sections.append(("coverage", "Families of interest: peptide coverage and isoform positions",
-                 "<p>Identified peptides along the sequence of the best protein of every detected family (click to "
-                 "open), coloured by specificity. Red ticks: positions where isoforms tied with it differ, grey "
-                 "ticks: positions where the other family members differ. Isoforms can only be told apart when a "
-                 "peptide covers a red position; uncovered red positions are where a targeted assay would help.</p>"
-                 + ("".join(blocks) or "<p>None above the threshold.</p>")))
+if on("coverage"):
+    blocks = detail_blocks(inp.coverage, hc, False)
+    sections.append({"id": "coverage", "title": "Families of interest: peptide coverage and isoform positions", "body":
+        "<p>Identified peptides along the sequence of the best protein of every detected family (click to "
+        "open), coloured by specificity. Red ticks: positions where isoforms tied with it differ, grey "
+        "ticks: positions where the other family members differ. Isoforms can only be told apart when a "
+        "peptide covers a red position; uncovered red positions are where a targeted assay would help.</p>"
+        + ("".join(blocks) or "<p>None above the threshold.</p>")})
 
-sections.append(("detections", "Families of interest: numbers per sample",
-                 "<p>The numbers behind the family plots (also in "
-                 f"<code>{html.escape(snakemake.input.foi_detections)}</code>).</p>" + table(detections)))
+add("detections", "Families of interest: numbers per sample",
+    f"<p>The numbers behind the family plots (also in <code>{esc(inp.foi_detections)}</code>).</p>" + table(detections))
 
-amr_table = pd.read_csv(snakemake.input.detections_table, sep="\t", dtype={"Sample_ID": str})
-sections.append(("amr_detections", "All AMR proteins: detected groups per sample",
-                 f"<p>Detected protein groups (posterior ≥ {threshold}) per sample with all their indistinguishable "
-                 f"members (also in <code>{html.escape(snakemake.input.detections_table)}</code>).</p>" + table(amr_table)))
+amr_table = pd.read_csv(inp.detections_table, sep="\t", dtype={"Sample_ID": str})
+add("amr_detections", "All AMR proteins: detected groups per sample",
+    f"<p>Detected protein groups (posterior ≥ {threshold}) per sample with all their indistinguishable "
+    f"members (also in <code>{esc(inp.detections_table)}</code>).</p>" + table(amr_table))
 
-nav = "".join(f'<li><a href="#{a}">{html.escape(t)}</a></li>' for a, t, _ in sections)
-content = "".join(f'<section id="{a}"><h2>{html.escape(t)}</h2>{b}</section>' for a, t, b in sections)
+# Family subsets: the same plots as for the families of interest, restricted to the subset's families
+for name, entries in p.subsets.items():
+    families = ", ".join(label for label, _ in parse_families(entries))
+    for fig in SUBSET_FIGURES:
+        if on(f"subset_{fig}"):
+            title, description = FOI_DESCRIPTIONS[fig]
+            sections.append({"id": f"subset_{slug(name)}_{fig}", "title": f"{name} ({families}): {title}",
+                             "body": f"<p>Only the families {esc(families)} (amr_visualization: family_subsets: "
+                                     f"{esc(name)}). {esc(description)}</p>{image(inp[f'subset_{slug(name)}_{fig}'])}"})
+    if on("subset_detections"):
+        d = pd.read_csv(inp[f"subset_{slug(name)}_detections"], sep="\t", dtype={"Sample_ID": str})
+        sections.append({"id": f"subset_{slug(name)}_detections", "title": f"{name} ({families}): numbers per sample",
+                         "body": table(d)})
 
-with open(snakemake.output.html, "w") as f:
-    f.write(f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AMR Detection Report</title>
-<style>
-:root {{ --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --accent: #0969da; --row: #f6f8fa; }}
-@media (prefers-color-scheme: dark) {{
-  :root {{ --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --accent: #4493f8; --row: #151b23; }}
-}}
-body {{ background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; margin: 0 auto;
-        max-width: 1200px; padding: 0 16px 48px; }}
-h1 {{ margin-top: 32px; }} h2 {{ border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-top: 40px; }}
-a {{ color: var(--accent); }} .note, .meta {{ color: var(--muted); font-size: 13px; }}
-img {{ max-width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 4px; }}
-table {{ border-collapse: collapse; font-size: 12px; display: block; overflow-x: auto; max-width: 100%; }}
-th, td {{ padding: 3px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }}
-tr:nth-child(even) td {{ background: var(--row); }}
-details {{ margin: 6px 0; }} summary {{ cursor: pointer; }}
-code {{ font-size: 13px; }}
-</style></head><body>
-<h1>AMR Detection Report</h1>
-<p class="meta">Generated {datetime.now().strftime('%Y-%m-%d %H:%M')} by the princessDIAna pipeline
-(Noisy-OR posteriors on DIA-NN peptide evidence, CARD annotation).</p>
-<nav><ol>{nav}</ol></nav>
-{content}
-</body></html>""")
-
-print(f"Report with {len(sections)} sections written to {snakemake.output.html}")
+title = "AMR Detection Report"
+subtitle = "Noisy-OR posteriors on DIA-NN peptide evidence, CARD annotation."
+render(snakemake.output.html, title, subtitle, [(None, sections)])
+save_sections(snakemake.output.sections, title, sections)
+print(f"Report with {len(sections)} sections written to {snakemake.output.html}, "
+      f"left out by the config: {on.skipped or 'none'}")

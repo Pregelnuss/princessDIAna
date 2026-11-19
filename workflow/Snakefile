@@ -18,31 +18,32 @@ include: "rules/visualize_amr.smk"
 # are submitted as jobs; compute nodes often have no internet access
 localrules: download_pass1_db, download_diaumpire, download_msfragger_split_script, download_taxdump,
 	download_card, process_crap, download_diann_binary, fetch_reference_proteome,
-	all, species_id, amr_report, aim1, aim2, aim3
+	all, species_id, amr_report, aim1, aim2, aim3, final_report
 
 
 rule all:
 	default_target: True
 	input:
-		# All visualisations with descriptions in one HTML file (pulls in every plot rule)
-		os.path.join(config["results_dir"], "visualizations/amr_report.html"),
+		# HTML reports: AMR (pulls in every plot rule), Aim 1 and both together in the final report
+		AMR_REPORT,
+		FINAL_REPORT,
 		os.path.join(config["results_dir"], "inference/master_summary_report.txt"),
-		# Aim 1 results of all methods, unless the metadata TaxIDs are used instead
+		# Aim 1 results of all methods and its report, unless the metadata TaxIDs are used instead
 		[] if USE_METADATA_FOR_AIM2 else os.path.join(config["results_dir"], "species_id/summary.tsv"),
-		[] if USE_METADATA_FOR_AIM2 else list(SPECIES_PLOTS.values())
+		[] if USE_METADATA_FOR_AIM2 else SPECIES_REPORT
 
 
 # Aim 1 only: species identification of every sample, run with: snakemake --use-conda -c 8 species_id
 rule species_id:
 	input:
 		os.path.join(config["results_dir"], "species_id/summary.tsv"),
-		list(SPECIES_PLOTS.values())
+		SPECIES_REPORT
 
 
 # Aims 2 + 3 only: AMR inference, visualisations and the HTML report
 rule amr_report:
 	input:
-		os.path.join(config["results_dir"], "visualizations/amr_report.html")
+		AMR_REPORT
 
 
 # One target per aim of the proposal
@@ -50,7 +51,7 @@ rule amr_report:
 rule aim1:
 	input:
 		os.path.join(config["results_dir"], "species_id/summary.tsv"),
-		list(SPECIES_PLOTS.values())
+		SPECIES_REPORT
 
 
 # Aim 2: targeted DIA-NN search, peptide-protein graph and Noisy-OR posteriors of every sample
@@ -61,7 +62,8 @@ rule aim2:
 		os.path.join(config["results_dir"], "inference/master_summary_report.txt")
 
 
-# Aim 3: evaluation against the original study, visualisations and the HTML report
+# Aim 3: evaluation against the original study, visualisations, the AMR report and the final report
 rule aim3:
 	input:
-		os.path.join(config["results_dir"], "visualizations/amr_report.html")
+		AMR_REPORT,
+		FINAL_REPORT

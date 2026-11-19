@@ -26,10 +26,12 @@ import seaborn as sns
 
 from amr_plotting import (draw_local_factor_graph, local_factor_graph, read_edges, read_reports, sample_label,
                           sample_order, shorten)
+from plot_layout import sample_heatmap
 
 sys.stderr = sys.stdout = open(snakemake.log[0], "w")
 
 threshold = float(snakemake.params.threshold)
+vertical_from = int(snakemake.params.vertical_from_samples)
 out = snakemake.output
 
 
@@ -39,12 +41,6 @@ def placeholder(path, message):
     ax.axis("off")
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
-
-
-def species_separators(ax, samples):
-    for i in range(1, len(samples)):
-        if samples[i][1] != samples[i - 1][1]:
-            ax.axvline(i, color="black", linewidth=1.5)
 
 
 def explode(df, column):
@@ -93,10 +89,6 @@ table.sort_values(["Sample_ID", "AMR_Family", "Posterior_Probability"], ascendin
     out.detections_table, sep="\t", index=False)
 
 
-def figsize(n_rows, n_cols, label_width=4.0):
-    return (max(6, 0.9 * n_cols + label_width + 2), max(3, 0.32 * n_rows + 2))
-
-
 ###
 ### 1. Gene family x sample: highest posterior, number of detected groups
 ###
@@ -115,20 +107,12 @@ else:
     n = fam_n.reindex(index=order, columns=columns)
     annot = best.round(2).astype(str).where(best.notna(), "") + np.where(n.fillna(0) > 0, " (" + n.fillna(0).astype(int).astype(str) + ")", "")
     best.index = [shorten(i, 70) for i in best.index]
-    fig, ax = plt.subplots(figsize=figsize(len(best), len(columns), 6))
-    ax.set_facecolor("#e6e6e6")
-    sns.heatmap(best, mask=best.isna(), annot=annot, fmt="", cmap="viridis", vmin=0, vmax=1, linewidths=0.5,
-                linecolor="white", annot_kws={"fontsize": 7}, cbar_kws={"label": "Highest posterior in the family"}, ax=ax)
-    species_separators(ax, samples)
-    ax.set_title(f"CARD AMR gene families with a posterior ≥ {threshold} in at least one sample\n"
-                 "cell: highest posterior (detected groups of indistinguishable proteins); grey: not in the graph",
-                 fontsize=10)
-    ax.set_xlabel("Sample (species)")
-    ax.set_ylabel("CARD AMR gene family")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    plt.setp(ax.get_yticklabels(), fontsize=7)
-    fig.savefig(out.heatmap_per_sample, dpi=200, bbox_inches="tight")
-    plt.close(fig)
+    sample_heatmap(out.heatmap_per_sample, best, samples, annot=annot, vertical_from_samples=vertical_from, sample_width=0.9,
+                   feature_height=0.32, label_width=6, feature_fontsize=7, annot_fontsize=7, linewidths=0.5,
+                   title=f"CARD AMR gene families with a posterior ≥ {threshold} in at least one sample\n"
+                         "cell: highest posterior (detected groups of indistinguishable proteins); grey: not in the graph",
+                   feature_label="CARD AMR gene family", cmap="viridis", vmin=0, vmax=1,
+                   cbar_kws={"label": "Highest posterior in the family"})
 
 
 ###
@@ -147,24 +131,15 @@ else:
     ranking = ranking.sort_values(["fam", "p"], ascending=[True, False])
     matrix = (g[g["Row"].isin(ranking.index)].pivot_table(index="Row", columns="Column", values="Posterior_Probability", aggfunc="max")
               .reindex(index=ranking.index, columns=columns))
-    fig, ax = plt.subplots(figsize=figsize(len(matrix), len(columns), 3))
-    ax.set_facecolor("#e6e6e6")
-    sns.heatmap(matrix, mask=matrix.isna(), cmap="viridis", vmin=0, vmax=1, linewidths=0.5, linecolor="white",
-                annot=matrix.round(2) if len(columns) <= 12 else False, fmt="", annot_kws={"fontsize": 6},
-                cbar_kws={"label": "Posterior probability"}, ax=ax)
-    species_separators(ax, samples)
     fams = ranking["fam"].tolist()
-    for i in range(1, len(fams)):
-        if fams[i] != fams[i - 1]:
-            ax.axhline(i, color="black", linewidth=0.8)
-    ax.set_title("The 50 best detected protein groups (sorted by gene family)\n"
-                 "(+n): further CARD proteins with exactly the same peptides; grey: not in the graph", fontsize=10)
-    ax.set_xlabel("Sample (species)")
-    ax.set_ylabel("Protein group")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    plt.setp(ax.get_yticklabels(), fontsize=7)
-    fig.savefig(out.isoform_heatmap_per_sample, dpi=200, bbox_inches="tight")
-    plt.close(fig)
+    sample_heatmap(out.isoform_heatmap_per_sample, matrix, samples,
+                   annot=matrix.round(2) if len(columns) <= 12 else False, vertical_from_samples=vertical_from, sample_width=0.9,
+                   feature_height=0.32, label_width=3, feature_fontsize=7, annot_fontsize=6, linewidths=0.5,
+                   feature_breaks=[i for i in range(1, len(fams)) if fams[i] != fams[i - 1]],
+                   title="The 50 best detected protein groups (sorted by gene family)\n"
+                         "(+n): further CARD proteins with exactly the same peptides; grey: not in the graph",
+                   feature_label="Protein group", cmap="viridis", vmin=0, vmax=1,
+                   cbar_kws={"label": "Posterior probability"})
 
 
 ###
@@ -179,19 +154,11 @@ def family_count_heatmap(column, path, ylabel, title):
         return
     counts = counts.reindex(columns=columns)
     counts = counts.loc[counts.fillna(0).sum(axis=1).sort_values(ascending=False).index]
-    fig, ax = plt.subplots(figsize=figsize(len(counts), len(columns), 3.5))
-    ax.set_facecolor("#f4f4f4")
-    sns.heatmap(counts, mask=counts.isna(), annot=counts.fillna(0).astype(int).astype(str).where(counts.notna(), ""),
-                fmt="", cmap="YlOrRd", linewidths=0.5, linecolor="white", annot_kws={"fontsize": 7},
-                cbar_kws={"label": "Detected CARD AMR gene families"}, ax=ax)
-    species_separators(ax, samples)
-    ax.set_title(title, fontsize=10)
-    ax.set_xlabel("Sample (species)")
-    ax.set_ylabel(ylabel)
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    plt.setp(ax.get_yticklabels(), fontsize=8)
-    fig.savefig(path, dpi=200, bbox_inches="tight")
-    plt.close(fig)
+    sample_heatmap(path, counts, samples, vertical_from_samples=vertical_from, sample_width=0.9, feature_height=0.32,
+                   label_width=3.5, annot_fontsize=7, linewidths=0.5, facecolor="#f4f4f4",
+                   annot=counts.fillna(0).astype(int).astype(str).where(counts.notna(), ""),
+                   title=title, feature_label=ylabel, cmap="YlOrRd",
+                   cbar_kws={"label": "Detected CARD AMR gene families"})
 
 
 family_count_heatmap("Drug_Class", out.drug_class, "CARD drug class",

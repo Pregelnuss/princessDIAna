@@ -149,6 +149,73 @@ amr_visualization:
   sensitivity:
     priors: [0.001, 0.01, 0.1]
     leak_probabilities: [0.0001, 0.001, 0.01]
+  # Extra sets of families with their own plots for all samples (results/visualizations/subsets/<name>/):
+  # the family-of-interest plots (posterior, isoforms, peptide evidence, resolution, abundance), restricted
+  # to these families. Entries as in families_of_interest. {} = none.
+  family_subsets:
+    van_mecA: [van, mecA]
+
+###
+### HTML REPORTS
+###
+# results/visualizations/species_id_report.html  Aim 1 (only when it runs, i.e. metadata: use_for_aim2: false)
+# results/visualizations/amr_report.html         Aims 2 + 3
+# results/visualizations/final_report.html       both together, with the same sections as the two reports
+
+reports:
+  # Heatmaps with the samples on the x-axis put them on the y-axis from this many samples on (if the plot
+  # would otherwise be more than 1.5 times as wide as tall), so many samples make it longer, not wider
+  vertical_from_samples: 15
+
+  # Which sections go into the reports: false leaves a section out (the plot is still made, see
+  # results/visualizations/). A missing switch counts as true.
+  species_id:
+    summary: true             # results per sample and method
+    databases: true           # pass-1 database, search and FDR settings, taxon calling
+    overview: true            # dominant taxon and runner-up per sample
+    agreement: true           # against the metadata (only with metadata)
+    mismatches: true          # disagreeing samples (only with metadata)
+    mismatch_table: true
+  amr:
+    overview: true            # samples, families of interest, species and AMR proteins per sample
+    databases: true           # targeted databases per species, DIA-NN and inference settings
+    # evaluation against the original study (only with evaluation: paper_supplement)
+    evaluation: true          # metrics and variant table
+    eval_performance: true
+    eval_variant_resolution: true
+    eval_family_matrix: true
+    eval_upset: true
+    eval_posterior_vs_peptides: true
+    eval_threshold: true
+    eval_posteriors: true
+    # graph and inference
+    graph: true
+    bp_convergence: true
+    # families of interest
+    posterior_heatmap: true
+    resolution: true
+    isoform_heatmap: true
+    peptide_evidence: true
+    abundance: true
+    sensitivity: true
+    factor_graphs: true
+    coverage: true
+    detections: true
+    # all AMR proteins
+    heatmap_per_sample: true
+    isoform_heatmap_per_sample: true
+    drug_class: true
+    mechanism: true
+    posterior_vs_peptides: true
+    factor_graph: true
+    amr_detections: true
+    # family subsets (amr_visualization: family_subsets), each switch applies to every subset
+    subset_posterior_heatmap: true
+    subset_resolution: true
+    subset_isoform_heatmap: true
+    subset_peptide_evidence: true
+    subset_abundance: true
+    subset_detections: true
 
 ###
 ### EVALUATION AGAINST THE ORIGINAL STUDY (Aim 3)

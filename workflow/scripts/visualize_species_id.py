@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from plot_layout import plain_log_axis, thin_ticklabels
 from taxonomy import Taxonomy
 
 sys.stderr = sys.stdout = open(snakemake.log[0], "w")
@@ -68,6 +69,7 @@ for ax, method in zip(axes[0], methods):
                 f"{r['name']}  ({r['fraction_specific']:.0%}; 2nd: {r['second_name'] or '-'})",
                 va="center", fontsize=7)
     ax.set_xscale("log")
+    plain_log_axis(ax)
     ax.set_xlim(0.8, max(10, summary["specific_peptides"].max()) * 40)
     ax.set_yticks(y); ax.set_yticklabels(samples, fontsize=8)
     ax.invert_yaxis()
@@ -82,6 +84,8 @@ fig.legend(handles, ["confident", "not confident (min_specific_peptides / min_fr
 fig.suptitle("Species identification (Aim 1): dominant taxon per sample; in brackets its share of all "
              "species-specific peptides and the runner-up", fontsize=10)
 fig.tight_layout(rect=(0, 0.05, 1, 0.96))
+for ax in axes[0]:
+    thin_ticklabels(ax)   # neighbouring log tick labels must not overlap
 fig.savefig(out.overview, dpi=200, bbox_inches="tight")
 plt.close(fig)
 
@@ -179,6 +183,8 @@ for ax, r in zip(axes.flat, table.itertuples(index=False)):
     ax.set_yticklabels([f"{k}. {nm}" for k, nm in zip(show["rank_pos"], show["name"])], fontsize=7)
     ax.invert_yaxis()
     ax.set_xscale("log")
+    plain_log_axis(ax)
+    ax.tick_params(axis="x", which="both", labelsize=7)
     ax.set_xlabel("Species-specific peptides (log)", fontsize=8)
     found = "not found" if np.isnan(r.metadata_best_rank) else f"rank {int(r.metadata_best_rank)}, {r.metadata_specific_peptides} specific peptides"
     ax.set_title(f"{r.sample} ({r.method})\ninferred {r.inferred} ({r.inferred_specific_peptides}"
@@ -193,6 +199,8 @@ fig.legend(handles, ["inferred taxon", "metadata taxon (or within its lineage)",
 fig.suptitle("Samples whose Aim 1 species disagrees with the metadata: top taxa by species-specific peptides",
              fontsize=10)
 fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+for ax in list(axes.flat)[:n]:
+    thin_ticklabels(ax)   # close tick values (e.g. 2, 3, 5 on a short log range) overlap otherwise
 fig.savefig(out.mismatches, dpi=200, bbox_inches="tight")
 plt.close(fig)
 print(table.to_string(index=False))

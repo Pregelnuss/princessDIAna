@@ -24,11 +24,13 @@ import numpy as np
 import pandas as pd
 
 from amr_plotting import assign_families, parse_families, read_edges
+from plot_layout import turn_vertical
 
 sys.stderr = sys.stdout = open(snakemake.log[0], "w")
 
 threshold = float(snakemake.params.threshold)
 min_peptides = int(snakemake.params.min_family_peptides)
+vertical_from = int(snakemake.params.vertical_from_samples)
 groups = parse_families([{k: v} for k, v in snakemake.params.families.items()])
 families = [label for label, _ in groups]
 METHODS = ["paper", "conventional", "noisy_or"]
@@ -196,22 +198,33 @@ print(metrics.to_string(index=False))
 COLOURS = {"TP": "#1b9e77", "FN": "#d73027", "FP": "#fc8d59", "TN": "#f2f2f2"}
 active = [f for f in families if calls.loc[calls["Family"] == f, ["truth", "paper", "conventional", "noisy_or"]].any().any()]
 active = active or families
-cols = [f"{s}\n({species.get(s, '')})" for s in samples]
-fig, axes = plt.subplots(1, 3, figsize=(max(9, 3 * (1.1 * len(samples) + 1.5)), 0.45 * len(active) + 2.2), sharey=True)
+# samples on the x-axis, or on the y-axis when the three panels would get too wide (many samples)
+width, height = max(9, 3 * (1.1 * len(samples) + 1.5)), 0.45 * len(active) + 2.2
+vertical = turn_vertical(len(samples), width, height, vertical_from)
+if vertical:
+    cols = [f"{s} ({species.get(s, '')})" for s in samples]
+    width = max(9, 3 * (0.6 * len(active) + 1) + 0.08 * max(len(c) for c in cols))   # sample labels once (sharey)
+    height = 0.35 * len(samples) + 0.06 * max(len(f) for f in active) + 2.2
+else:
+    cols = [f"{s}\n({species.get(s, '')})" for s in samples]
+fig, axes = plt.subplots(1, 3, figsize=(width, height), sharey=True)
 for ax, m in zip(axes, METHODS):
     for i, f in enumerate(active):
         for j, s in enumerate(samples):
             r = calls[(calls["Family"] == f) & (calls["Sample_ID"] == s)].iloc[0]
             o = outcome(np.array([r["truth"]]), np.array([r[m]]))[0]
-            ax.add_patch(plt.Rectangle((j, i), 1, 1, facecolor=COLOURS[o], edgecolor="white", linewidth=1.5))
+            x, y = (i, j) if vertical else (j, i)
+            ax.add_patch(plt.Rectangle((x, y), 1, 1, facecolor=COLOURS[o], edgecolor="white", linewidth=1.5))
             label = {"paper": o if o != "TN" else "",
                      "conventional": f"{r['family_peptides']}" if r["family_peptides"] or o != "TN" else "",
                      "noisy_or": f"{r['max_posterior']:.2f}" if r["proteins_in_graph"] else ""}[m]
-            ax.text(j + 0.5, i + 0.5, label, ha="center", va="center", fontsize=7,
+            ax.text(x + 0.5, y + 0.5, label, ha="center", va="center", fontsize=7,
                     color="white" if o in ("TP", "FN") else "black")
-    ax.set_xlim(0, len(samples)); ax.set_ylim(len(active), 0)
-    ax.set_xticks(np.arange(len(samples)) + 0.5); ax.set_xticklabels(cols, rotation=45, ha="right", fontsize=8)
-    ax.set_yticks(np.arange(len(active)) + 0.5); ax.set_yticklabels(active, fontsize=8)
+    x_labels, y_labels = (active, cols) if vertical else (cols, active)
+    ax.set_xlim(0, len(x_labels)); ax.set_ylim(len(y_labels), 0)
+    ax.set_xticks(np.arange(len(x_labels)) + 0.5)
+    ax.set_xticklabels(x_labels, rotation=45, ha="right", rotation_mode="anchor", fontsize=8)
+    ax.set_yticks(np.arange(len(y_labels)) + 0.5); ax.set_yticklabels(y_labels, fontsize=8)
     ax.set_title(METHOD_LABEL[m] + {"paper": "", "conventional": "\nnumber: family-specific peptides",
                                      "noisy_or": "\nnumber: highest posterior in the family"}[m], fontsize=9)
     ax.tick_params(length=0)

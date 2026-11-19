@@ -28,6 +28,7 @@ import seaborn as sns
 
 from amr_plotting import (assign_families, draw_local_factor_graph, local_factor_graph, parse_families,
                           read_edges, read_reports, sample_label, sample_order, slug)
+from plot_layout import sample_heatmap
 from protein_ids import accession
 
 sys.stderr = sys.stdout = open(snakemake.log[0], "w")
@@ -38,6 +39,9 @@ TIE = 0.01   # posteriors within this distance of the best count as tied
 residue_table = str.maketrans({pair[0]: pair[1] for pair in (snakemake.params.equivalent_residues or [])})
 groups = parse_families(snakemake.params.families)
 group_labels = [label for label, _ in groups]
+# "families of interest", or e.g. "mecA / van families" for a family subset (amr_visualization: family_subsets)
+set_label = getattr(snakemake.params, "set_label", None) or "families of interest"
+vertical_from = int(getattr(snakemake.params, "vertical_from_samples", 15))
 print(f"Families of interest: {groups}")
 
 
@@ -47,14 +51,6 @@ def placeholder(path, message):
     ax.axis("off")
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
-
-
-def species_separators(ax, samples, horizontal=False):
-    """Thin lines between the species blocks of the sample axis."""
-    species = [sp for _, sp in samples]
-    for i in range(1, len(species)):
-        if species[i] != species[i - 1]:
-            (ax.axhline if horizontal else ax.axvline)(i, color="black", linewidth=1.5)
 
 
 ###
@@ -144,21 +140,13 @@ else:
     n_hc = detections.pivot(index="Family_Group", columns="Column", values=f"Proteins_Posterior_GE_{threshold}").reindex(index=group_labels, columns=columns)
     annot = best.round(2).astype(str).where(best.notna(), "") + np.where(n_hc.fillna(0) > 0, "\n(" + n_hc.fillna(0).astype(int).astype(str) + ")", "")
 
-    fig, ax = plt.subplots(figsize=(max(6, 0.9 * len(columns) + 3), max(3, 0.6 * len(group_labels) + 2)))
-    ax.set_facecolor("#e6e6e6")   # grey = no protein of the family identified
-    sns.heatmap(best, mask=best.isna(), annot=annot, fmt="", cmap="viridis", vmin=0, vmax=1, linewidths=1,
-                linecolor="white", cbar_kws={"label": "Highest posterior probability in the family"},
-                annot_kws={"fontsize": 8}, ax=ax)
-    species_separators(ax, samples)
-    ax.set_title(f"AMR families of interest: highest posterior per sample\n"
-                 f"(in brackets: proteins with posterior ≥ {threshold}; grey: no protein of the family identified)",
-                 fontsize=11)
-    ax.set_xlabel("Sample (species)")
-    ax.set_ylabel("Family of interest")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    plt.setp(ax.get_yticklabels(), rotation=0)
-    fig.savefig(snakemake.output.posterior_heatmap, dpi=300, bbox_inches="tight")
-    plt.close(fig)
+    # grey = no protein of the family identified
+    sample_heatmap(snakemake.output.posterior_heatmap, best, samples, annot=annot, vertical_from_samples=vertical_from,
+                   sample_width=0.9, feature_height=0.6, label_width=1,
+                   title=f"AMR {set_label}: highest posterior per sample\n"
+                         f"(in brackets: proteins with posterior ≥ {threshold}; grey: no protein of the family identified)",
+                   feature_label="Family", title_fontsize=11, dpi=300, cmap="viridis", vmin=0, vmax=1,
+                   cbar_kws={"label": "Highest posterior probability in the family"})
 
 
 ###
@@ -188,27 +176,19 @@ else:
     matrix = (iso[iso["Row"].isin(top["Row"])]
               .pivot_table(index="Row", columns="Column", values="Posterior_Probability", aggfunc="max")
               .reindex(index=top["Row"], columns=columns))
-    fig, ax = plt.subplots(figsize=(max(6, 0.9 * len(columns) + 4), max(4, 0.28 * len(matrix) + 2)))
-    ax.set_facecolor("#e6e6e6")
-    sns.heatmap(matrix, mask=matrix.isna(), cmap="viridis", vmin=0, vmax=1, linewidths=0.5, linecolor="white",
-                annot=matrix.round(2) if len(columns) <= 12 else False, fmt="", annot_kws={"fontsize": 6},
-                cbar_kws={"label": "Posterior probability"}, ax=ax)
-    species_separators(ax, samples)
     # lines between the families
     fam = top["Family_Group"].tolist()
-    for i in range(1, len(fam)):
-        if fam[i] != fam[i - 1]:
-            ax.axhline(i, color="black", linewidth=1.5)
+    breaks = [i for i in range(1, len(fam)) if fam[i] != fam[i - 1]]
     note = f"; {n_dropped} further isoforms not shown" if n_dropped > 0 else ""
-    ax.set_title(f"Isoforms of the families of interest (per family the {max_isoforms} best by posterior, "
-                 f"then unique peptides{note})\n"
-                 "grey: protein not in the peptide-protein graph of the sample", fontsize=11)
-    ax.set_xlabel("Sample (species)")
-    ax.set_ylabel("Family | protein")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    plt.setp(ax.get_yticklabels(), fontsize=7)
-    fig.savefig(snakemake.output.isoform_heatmap, dpi=300, bbox_inches="tight")
-    plt.close(fig)
+    sample_heatmap(snakemake.output.isoform_heatmap, matrix, samples,
+                   annot=matrix.round(2) if len(columns) <= 12 else False, vertical_from_samples=vertical_from,
+                   sample_width=0.9, feature_height=0.28, label_width=2, feature_breaks=breaks,
+                   feature_fontsize=7, annot_fontsize=6, linewidths=0.5,
+                   title=f"Isoforms of the {set_label} (per family the {max_isoforms} best by posterior, "
+                         f"then unique peptides{note})\n"
+                         "grey: protein not in the peptide-protein graph of the sample",
+                   feature_label="Family | protein", title_fontsize=11, dpi=300, cmap="viridis", vmin=0, vmax=1,
+                   cbar_kws={"label": "Posterior probability"})
 
 
 ###
@@ -242,7 +222,7 @@ else:
         ax.axis("off")
     handles, names = axes.flat[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.02), frameon=False)
-    fig.suptitle("Peptide evidence of the families of interest", fontsize=12)
+    fig.suptitle(f"Peptide evidence of the {set_label}", fontsize=12)
     fig.tight_layout(rect=(0, 0.04, 1, 0.97))
     fig.savefig(snakemake.output.peptide_evidence, dpi=300, bbox_inches="tight")
     plt.close(fig)
@@ -272,18 +252,9 @@ print(f"{n_graphs} local factor graphs written")
 ###
 
 def family_sample_heatmap(values, annot, path, title, cbar_label, cmap, norm):
-    fig, ax = plt.subplots(figsize=(max(6, 0.9 * len(columns) + 3), max(3, 0.6 * len(group_labels) + 2)))
-    ax.set_facecolor("#e6e6e6")
-    sns.heatmap(values, mask=values.isna(), annot=annot, fmt="", cmap=cmap, norm=norm, linewidths=1,
-                linecolor="white", annot_kws={"fontsize": 8}, cbar_kws={"label": cbar_label}, ax=ax)
-    species_separators(ax, samples)
-    ax.set_title(title, fontsize=10)
-    ax.set_xlabel("Sample (species)")
-    ax.set_ylabel("Family of interest")
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    plt.setp(ax.get_yticklabels(), rotation=0)
-    fig.savefig(path, dpi=200, bbox_inches="tight")
-    plt.close(fig)
+    sample_heatmap(path, values, samples, annot=annot, vertical_from_samples=vertical_from, sample_width=0.9,
+                   feature_height=0.6, label_width=1, title=title, feature_label="Family",
+                   cmap=cmap, norm=norm, cbar_kws={"label": cbar_label})
 
 
 present = detections[detections["Best_Posterior"] >= threshold]
