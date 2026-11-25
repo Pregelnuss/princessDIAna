@@ -5,9 +5,7 @@ channels:
   - defaults
 dependencies:
   - python=3.10
-  - pandas=2.0
-  - pyarrow=14.0
-  - numpy=1.24
-  - networkx=3.1
-  - scipy=1.11
-  - biopython=1.81
+  - pandas=2.2.3       # same version in all envs (inference, visualization, fragpipe): pandas 2.0 hashed text with \x00 differently
+  - pyarrow=14.0       # parquet files (edges, posteriors, reports)
+  - numpy=1.24         # Noisy-OR belief propagation, report metrics
+  - biopython=1.81     # FASTA parsing in generate_final_amr_report.py

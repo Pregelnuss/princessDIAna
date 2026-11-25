@@ -144,8 +144,3 @@ def read_params(path, keys):
                 if k in keys:
                     values[k] = v
     return values
-
-
-def file_table(paths):
-    rows = [{"File": p, "Size (MB)": round(os.path.getsize(p) / 1e6, 1) if os.path.exists(p) else None} for p in paths]
-    return table(pd.DataFrame(rows))

@@ -23,12 +23,13 @@ FIGURES = [
     ("Families of interest", [
         ("posterior_heatmap", "Posterior probability per family and sample",
          "For each family of interest (config: amr_visualization: families_of_interest) and sample, the highest "
-         "Noisy-OR posterior of any protein of the family. The number in brackets is how many proteins of the "
-         f"family reach a posterior of at least {threshold}. Grey cells: no protein of the family is in the "
+         "Noisy-OR posterior of any protein of the family. The number in brackets is how many groups of "
+         f"indistinguishable proteins of the family reach a posterior of at least {threshold} (a group counts once, "
+         "however many CARD proteins it holds). Grey cells: no protein of the family is in the "
          "peptide-protein graph of the sample. Samples are grouped by species (black lines)."),
         ("resolution", "Isoform resolution",
-         "For every detected family: how many CARD proteins (in brackets: groups of proteins with identical "
-         "peptides) share the best posterior and compete for its peptides (other genes of the family present in the "
+         "For every detected family: how many groups of proteins with identical peptides (in brackets: CARD "
+         "proteins) share the best posterior and compete for its peptides (other genes of the family present in the "
          "same sample do not count). 1 means the peptides single out one isoform; large numbers mean the "
          "family is certain but the variant is not, whatever the posterior says."),
         ("isoform_heatmap", "Posterior probability per isoform",
@@ -53,7 +54,23 @@ FIGURES = [
         ("heatmap_per_sample", "AMR gene families per sample",
          f"CARD AMR gene families with a posterior of at least {threshold} in at least one sample: highest posterior, "
          "in brackets the number of detected groups of indistinguishable proteins (proteins with exactly the same "
-         "peptides count once). Grey: no protein of the family in the graph."),
+         "peptides count once). CARD's family field as it is: a protein that CARD assigns to several families is a "
+         "family of its own here (see the next plot). Grey: no protein of the family in the graph."),
+        ("family_split_heatmap", "AMR gene families per sample, multi-family entries split",
+         "As the previous plot, but a CARD protein with several families (e.g. vanA: 'Van ligase;glycopeptide "
+         "resistance gene cluster') counts for each of them, as for the drug classes. Groups of indistinguishable "
+         "proteins count once per family."),
+        ("family_calls_heatmap", "Family calls and variants",
+         "Family-level calls that are not read off one isoform (config: inference: family_calls). Colour: the "
+         "family posterior, 1 - prod(1 - P) over all groups of the family's proteins, including proteome proteins "
+         "that are copies of the gene (e.g. mecA in an MRSA reference proteome); near-identical isoforms that split "
+         "the evidence no longer hide the family. ✓: called, i.e. family posterior ≥ the threshold and at least "
+         "min_coherent_peptides confident peptides on one protein of the family (scattered single peptides on "
+         "different isoforms of a large family do not count). Below the tick the variant: the one that explains "
+         "the most confident family peptides, reported only if a single one does (it then has a peptide that every "
+         "other variant lacks); '?' = family certain, variant unresolved; +n: further variants that explain "
+         "peptides the first one leaves unexplained. "
+         "Families called in at least one sample, CARD's families split as in the previous plot."),
         ("isoform_heatmap_per_sample", "Best 50 protein groups per sample",
          "The 50 detected protein groups with the highest posteriors, sorted by gene family, with their posterior "
          "per sample. (+n): further CARD proteins with exactly the same peptides."),
@@ -80,15 +97,20 @@ EVAL_FIGURES = [
      "PCR/NGS, for the same samples and the families of the study, with 95% bootstrap intervals over the "
      "samples. Paper: the study's own MS results (rawDIAtect, reduced CARD database). Conventional: the study's "
      "rule (≥ min_family_peptides peptides that only map to proteins of the family) on this pipeline's search. "
-     f"Noisy-OR: highest posterior in the family ≥ {threshold}. A variant counts as correct, as in the study, "
+     f"Noisy-OR: highest posterior in the family ≥ {threshold} (read off one isoform). Noisy-OR family: the "
+     "family call (posterior over all groups of the family, + enough confident peptides on one protein), its "
+     "variant only when a variant-specific peptide was observed; unresolved variants count as not correct. "
+     "A variant counts as correct, as in the study, "
      "when the PCR variant is among the reported best isoforms; see the next plot for how many that are."),
     ("eval_variant_resolution", "Variant accuracy against resolution",
      "Every PCR variant: how many variants each method reports as best (x) and whether the PCR variant is "
      "among them (filled) or not (open). Accuracy only means something together with this number: reporting "
-     "70 tied isoforms is almost always 'correct'."),
+     "70 tied isoforms is almost always 'correct'. Here CARD proteins are counted on purpose, not groups: a group "
+     "of 70 isoforms with identical peptides is 70 candidate variants (the group count is in variant_calls.tsv)."),
     ("eval_family_matrix", "Calls per sample and family",
      "Every family with a positive result in any method, per sample, coloured by the outcome against "
-     "PCR/NGS. The numbers are the evidence each method decides on."),
+     "PCR/NGS. The numbers are the evidence each method decides on (Noisy-OR family: family posterior and "
+     "confident peptides on one protein)."),
     ("eval_upset", "Calls shared between the methods",
      "Sample-family pairs called positive by PCR/NGS and each method, by combination. Shows which families "
      "only one method finds and which false positives the methods share."),
@@ -112,7 +134,7 @@ SUBSET_FIGURES = ["posterior_heatmap", "resolution", "isoform_heatmap", "peptide
 FOI_DESCRIPTIONS = {name: (title, description) for name, title, description in FIGURES[0][1]}
 
 KNOWN = (["overview", "databases", "evaluation", "graph", "bp_convergence", "factor_graphs", "coverage", "detections",
-          "amr_detections", "subset_detections"]
+          "amr_detections", "subset_detections", "family_calls_table"]
          + [name for _, figures in FIGURES for name, _, _ in figures] + [name for name, _, _ in EVAL_FIGURES]
          + [f"subset_{name}" for name in SUBSET_FIGURES])
 on = Toggles(p.toggles, KNOWN, "amr")
@@ -143,7 +165,8 @@ add("overview", "Overview",
     + (f"<p>Family subsets with their own plots (amr_visualization: family_subsets):</p><ul>{subsets}</ul>" if subsets else "")
     + "<h3>Species per sample</h3><p>Used for the labels of all plots and for the targeted database: the metadata "
       "if the sample is listed there, otherwise the Aim 1 result (Species_Source).</p>" + table(species)
-    + f"<h3>AMR proteins per sample</h3>{table(summary)}")
+    + "<h3>AMR proteins per sample</h3><p>Counts are groups of indistinguishable proteins (proteins with exactly "
+      "the same identified peptides form one group and count once).</p>" + table(summary))
 
 
 # Targeted databases (one per TaxID) and the settings of the search and the inference
@@ -264,6 +287,24 @@ amr_table = pd.read_csv(inp.detections_table, sep="\t", dtype={"Sample_ID": str}
 add("amr_detections", "All AMR proteins: detected groups per sample",
     f"<p>Detected protein groups (posterior ≥ {threshold}) per sample with all their indistinguishable "
     f"members (also in <code>{esc(inp.detections_table)}</code>).</p>" + table(amr_table))
+
+# Family calls and, separately, variant calls (amr_families.py)
+fc = pd.read_csv(inp.family_calls_table, sep="\t", dtype={"Sample_ID": str})
+if len(fc):
+    called = fc[fc["Family_Call"].astype(bool)]
+    cols = ["Sample_ID", "Species", "Family", "Family_Posterior", "Coherent_Peptides", "Best_Isoform",
+            "Best_Isoform_Posterior", "Groups_In_Graph", "Groups_GE_Threshold", "Proteome_Homologs",
+            "Variant_Status", "Variant_Call"]
+    status = called["Variant_Status"].value_counts().to_dict()
+    add("family_calls_table", "Family calls and variants: numbers per sample",
+        f"<p>{len(called)} family calls in {called['Sample_ID'].nunique()} samples; variant resolved in "
+        f"{status.get('resolved', 0)}, unresolved in {status.get('unresolved', 0)}. The family is called from "
+        "all groups of the family (family posterior) and needs enough confident peptides on one protein "
+        "(Coherent_Peptides); the variant is the one that explains the most confident family peptides, only "
+        "given if a single variant does. Best_Isoform_Posterior is the old, single-isoform value for comparison. Groups_* count groups "
+        "of indistinguishable proteins (a group counts once); (+n) after a variant: further CARD proteins with "
+        f"the same peptides. All families, called or not, are in <code>{esc(inp.family_calls_table)}</code>.</p>"
+        + table(called[cols]))
 
 # Family subsets: the same plots as for the families of interest, restricted to the subset's families
 for name, entries in p.subsets.items():

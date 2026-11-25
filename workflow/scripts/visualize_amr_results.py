@@ -7,6 +7,8 @@ families with many near-identical isoforms (OXA-51-like, CTX-M, TEM) from domina
 
 Outputs:
   heatmap_per_sample          CARD AMR gene family x sample: highest posterior, number of detected groups
+  family_split_heatmap        the same with multi-family CARD entries split into their families
+  family_calls_heatmap        family calls (amr_families.py) with the variant when it is resolved
   isoform_heatmap_per_sample  the 50 best groups x sample: posterior (label: gene, + indistinguishable members)
   mechanism                   CARD resistance mechanism x sample: number of detected gene families
   drug_class                  CARD drug class x sample: number of detected gene families conferring it
@@ -93,26 +95,83 @@ table.sort_values(["Sample_ID", "AMR_Family", "Posterior_Probability"], ascendin
 ### 1. Gene family x sample: highest posterior, number of detected groups
 ###
 
-fam_best = master.pivot_table(index="AMR_Family", columns="Column", values="Posterior_Probability", aggfunc="max")
-# all CARD proteins of a detected group count for their own family (a group can span families)
-high = master[master["Posterior_Probability"] >= threshold]
-fam_n = high.pivot_table(index="AMR_Family", columns="Column", values="Group_ID", aggfunc="nunique")
-rows = fam_n.index[fam_n.fillna(0).sum(axis=1) > 0] if not fam_n.empty else []
-if len(rows) == 0:
-    placeholder(out.heatmap_per_sample, f"No AMR gene family with a posterior >= {threshold}.")
-else:
+def family_heatmap(df, path, note=""):
+    """
+    CARD AMR gene family x sample: highest posterior; in brackets the number of detected groups of
+    indistinguishable proteins (a group counts once, however many CARD proteins it holds).
+    """
+    fam_best = df.pivot_table(index="AMR_Family", columns="Column", values="Posterior_Probability", aggfunc="max")
+    # all CARD proteins of a detected group count for their own family (a group can span families)
+    high = df[df["Posterior_Probability"] >= threshold]
+    fam_n = high.pivot_table(index="AMR_Family", columns="Column", values="Group_ID", aggfunc="nunique")
+    rows = fam_n.index[fam_n.fillna(0).sum(axis=1) > 0] if not fam_n.empty else []
+    if len(rows) == 0:
+        placeholder(path, f"No AMR gene family with a posterior >= {threshold}.")
+        return
     # families detected in most samples first
     order = fam_n.loc[rows].notna().sum(axis=1).sort_values(ascending=False, kind="stable").index
     best = fam_best.reindex(index=order, columns=columns)
     n = fam_n.reindex(index=order, columns=columns)
     annot = best.round(2).astype(str).where(best.notna(), "") + np.where(n.fillna(0) > 0, " (" + n.fillna(0).astype(int).astype(str) + ")", "")
     best.index = [shorten(i, 70) for i in best.index]
-    sample_heatmap(out.heatmap_per_sample, best, samples, annot=annot, vertical_from_samples=vertical_from, sample_width=0.9,
+    sample_heatmap(path, best, samples, annot=annot, vertical_from_samples=vertical_from, sample_width=0.9,
                    feature_height=0.32, label_width=6, feature_fontsize=7, annot_fontsize=7, linewidths=0.5,
-                   title=f"CARD AMR gene families with a posterior ≥ {threshold} in at least one sample\n"
-                         "cell: highest posterior (detected groups of indistinguishable proteins); grey: not in the graph",
+                   title=f"CARD AMR gene families with a posterior ≥ {threshold} in at least one sample{note}\n"
+                         "cell: highest posterior (detected groups of indistinguishable proteins, a group counts once); "
+                         "grey: not in the graph",
                    feature_label="CARD AMR gene family", cmap="viridis", vmin=0, vmax=1,
                    cbar_kws={"label": "Highest posterior in the family"})
+
+
+# 1a. CARD's family field as it is: a protein with several families ("Van ligase;glycopeptide resistance
+#     gene cluster") is a family of its own
+family_heatmap(master, out.heatmap_per_sample)
+high = master[master["Posterior_Probability"] >= threshold]   # also used by the drug class / mechanism plots
+
+# 1b. the same with the families split, as for the drug classes: such a protein counts for each family
+family_heatmap(explode(master, "AMR_Family"), out.family_split_heatmap,
+               " (proteins with several CARD families count for each)")
+
+
+###
+### 1c. Family calls (amr_families.py): family posterior over all groups of the family, coherence rule, and
+###     the variant that explains the most confident family peptides (only if a single one does)
+###
+
+fc = pd.read_csv(snakemake.input.family_calls, sep="\t", dtype={"Sample_ID": str})
+called_families = fc.loc[fc["Family_Call"].astype(bool), "Family"].unique() if len(fc) else []
+if len(called_families) == 0:
+    placeholder(out.family_calls_heatmap, "No AMR gene family called in any sample.")
+else:
+    fc = fc[fc["Family"].isin(called_families)].copy()
+    fc["Column"] = fc["Sample_ID"].map(dict(samples)).fillna("unknown")
+    fc["Column"] = [sample_label(s, sp) for s, sp in zip(fc["Sample_ID"], fc["Column"])]
+
+    def cell(r):
+        if not r.Family_Call:
+            return f"{r.Family_Posterior:.2f}"          # in the graph, but not called
+        variant = str(r.Variant_Call).split("; ")[0] if r.Variant_Status == "resolved" else "?"
+        more = r.Variant_Groups - 1 if r.Variant_Status == "resolved" else 0
+        return f"{r.Family_Posterior:.2f} ✓\n{shorten(variant, 14)}" + (f" +{more}" if more > 0 else "")
+
+    fc["Cell"] = [cell(r) for r in fc.itertuples(index=False)]
+    value = fc.pivot_table(index="Family", columns="Column", values="Family_Posterior", aggfunc="max")
+    annot = fc.pivot_table(index="Family", columns="Column", values="Cell", aggfunc="first")
+    order = (fc[fc["Family_Call"].astype(bool)].groupby("Family").size()
+               .sort_values(ascending=False, kind="stable").index)
+    value = value.reindex(index=order, columns=columns)
+    annot = annot.reindex(index=order, columns=columns).fillna("")
+    value.index = [shorten(i, 60) for i in value.index]
+    annot.index = value.index
+    sample_heatmap(out.family_calls_heatmap, value, samples, annot=annot, vertical_from_samples=vertical_from,
+                   sample_width=1.1, feature_height=0.45, label_width=5.5, feature_fontsize=7, annot_fontsize=6,
+                   linewidths=0.5,
+                   title=f"Family calls (called in at least one sample): family posterior over all groups of the family "
+                         f"(+ proteome copies);\n✓ = called (posterior ≥ {threshold} and enough confident peptides on one "
+                         "protein); below: the variant that explains the most confident family peptides (? = unresolved, +n further "
+                         "variants); grey: not in the graph",
+                   feature_label="CARD AMR gene family", cmap="viridis", vmin=0, vmax=1,
+                   cbar_kws={"label": "Family posterior"})
 
 
 ###

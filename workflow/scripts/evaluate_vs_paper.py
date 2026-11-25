@@ -8,6 +8,10 @@ Truth (PCR/NGS) and the study's own MS result per sample and family come from su
   conventional  the same rule on this pipeline's DIA-NN search: peptides whose proteins all belong to the
                 family, at least min_family_peptides of them
   noisy_or      the highest posterior of any protein of the family >= posterior_threshold
+  family_call   the family-level call of amr_families.py: posterior over all groups of the family (+ proteome
+                copies of the gene) >= posterior_threshold and >= min_coherent_peptides confident peptides on
+                one protein; its variant = the single variant that explains the most confident family
+                peptides ("unresolved" and "no family call" count as not correct)
 Variants: the study's variant(s), the variant(s) with the most peptides (conventional) and with the highest
 posterior (noisy_or) are compared with the PCR variant. As in the study ("NDM-1;NDM-5;NDM-7" counts as
 correct), a call is correct when the PCR variant is among the reported best variants; how many variants
@@ -23,6 +27,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from amr_families import family_calls
 from amr_plotting import assign_families, parse_families, read_edges
 from plot_layout import turn_vertical
 
@@ -33,9 +38,12 @@ min_peptides = int(snakemake.params.min_family_peptides)
 vertical_from = int(snakemake.params.vertical_from_samples)
 groups = parse_families([{k: v} for k, v in snakemake.params.families.items()])
 families = [label for label, _ in groups]
-METHODS = ["paper", "conventional", "noisy_or"]
+fam_settings = snakemake.params.family_settings
+METHODS = ["paper", "conventional", "noisy_or", "family_call"]
 METHOD_LABEL = {"paper": "Paper (rawDIAtect)", "conventional": f"Conventional (≥{min_peptides} family peptides)",
-                "noisy_or": f"Noisy-OR (P ≥ {threshold})"}
+                "noisy_or": f"Noisy-OR (P ≥ {threshold})",
+                "family_call": f"Noisy-OR family (P ≥ {threshold}, ≥{fam_settings['min_coherent_peptides']} on one protein)"}
+METHOD_COLOUR = {"paper": "#7570b3", "conventional": "#1b9e77", "noisy_or": "#d95f02", "family_call": "#e7298a"}
 out = snakemake.output
 os.makedirs(os.path.dirname(out.family_calls), exist_ok=True)
 
@@ -58,6 +66,9 @@ species = dict(zip(sample_species["Sample_ID"], sample_species["full_species_nam
 
 edges = read_edges(snakemake.input.edges)
 reports = {os.path.basename(p).replace("_final_amr_report.parquet", ""): pd.read_parquet(p) for p in snakemake.input.reports}
+for r in reports.values():                    # noisy_or: legacy has no groups: every protein is its own group
+    if "Group_ID" not in r.columns:
+        r["Group_ID"] = r["Protein_ID"]
 samples = sorted(s for s in reports if s in set(s9["ID"]))
 skipped = sorted(set(reports) - set(samples))
 print(f"Evaluated samples: {samples}" + (f"; not in the study's tables: {skipped}" if skipped else ""))
@@ -88,6 +99,14 @@ for sample in samples:
     e = edges[sample]
     proteins_per_peptide = e.groupby("Peptide")["Protein_ID"].agg(frozenset)
     truth_row = s9[s9["ID"] == sample].iloc[0]
+    # family-level calls (amr_families.py) on the study's families instead of CARD's
+    fc = family_calls(e, report.assign(Group_ID=report["Group_ID"].fillna(report["Protein_ID"])),
+                      members.rename(columns={"Family_Group": "Family"})[["Protein_ID", "Family"]],
+                      dict(zip(card["Protein_ID"], card["Gene_Name"].fillna(card["Protein_ID"]))),
+                      set(card["Protein_ID"]), crap_prefix=snakemake.params.crap_prefix, threshold=threshold,
+                      **{k: fam_settings[k] for k in ["confident_pep", "min_coherent_peptides",
+                                                      "homolog_min_peptides", "homolog_min_shared"]},
+                      catch_all=fam_settings.get("catch_all_families", ["without subfamily"])).set_index("Family")
 
     for family in families:
         fam = members[members["Family_Group"] == family]
@@ -102,6 +121,10 @@ for sample in samples:
             "conventional": len(family_peptides) >= min_peptides,
             "max_posterior": float(fam["Posterior_Probability"].max()) if len(fam) else 0.0,
             "proteins_in_graph": len(ids),
+            "family_posterior": float(fc.at[family, "Family_Posterior"]) if family in fc.index else 0.0,
+            "coherent_peptides": int(fc.at[family, "Coherent_Peptides"]) if family in fc.index else 0,
+            "family_call": bool(fc.at[family, "Family_Call"]) if family in fc.index else False,
+            "variant_status": fc.at[family, "Variant_Status"] if family in fc.index else "not in graph",
         })
 
         # isoforms of the family: posterior and number of peptides (for the variant comparison)
@@ -129,12 +152,21 @@ for sample in samples:
                     "noisy_or_variants": ";".join(sorted(top_post["Gene_Name"]))[:200],
                     "noisy_or_tied": len(top_post),
                     "noisy_or_correct": bool(top_post["is_truth"].any()),
+                    # the same tie in groups of indistinguishable proteins (a group counts once)
+                    "noisy_or_tied_groups": top_post["Protein_ID"].map(dict(zip(report["Protein_ID"], report["Group_ID"]))).nunique(),
                     "truth_in_graph": bool(len(true_iso)),
                     "truth_posterior": float(true_iso["Posterior_Probability"].max()) if len(true_iso) else np.nan,
                     "best_other_posterior": float(fam.loc[~fam["is_truth"], "Posterior_Probability"].max())
                                             if (~fam["is_truth"]).any() else np.nan,
                 })
                 isoform_rows.append(fam.assign(Sample_ID=sample, pcr_variant=truth_variant))
+            if family in fc.index:
+                # only called families report a variant; "unresolved" and "no family call" count as not correct
+                called = bool(fc.at[family, "Family_Call"])
+                reported = [g for grp in str(fc.at[family, "Variant_Members"]).split("; ") for g in grp.split(",") if g] if called else []
+                rec.update({"family_call_variants": (fc.at[family, "Variant_Call"] or "unresolved") if called else "no family call",
+                            "family_call_tied": len(reported) if reported else np.nan,
+                            "family_call_correct": any(variant_match(truth_variant, g) for g in reported)})
             variant_rows.append(rec)
 
 calls = pd.DataFrame(rows)
@@ -196,18 +228,18 @@ print(metrics.to_string(index=False))
 ###
 
 COLOURS = {"TP": "#1b9e77", "FN": "#d73027", "FP": "#fc8d59", "TN": "#f2f2f2"}
-active = [f for f in families if calls.loc[calls["Family"] == f, ["truth", "paper", "conventional", "noisy_or"]].any().any()]
+active = [f for f in families if calls.loc[calls["Family"] == f, ["truth", *METHODS]].any().any()]
 active = active or families
 # samples on the x-axis, or on the y-axis when the three panels would get too wide (many samples)
-width, height = max(9, 3 * (1.1 * len(samples) + 1.5)), 0.45 * len(active) + 2.2
+width, height = max(9, len(METHODS) * (1.1 * len(samples) + 1.5)), 0.45 * len(active) + 2.2
 vertical = turn_vertical(len(samples), width, height, vertical_from)
 if vertical:
     cols = [f"{s} ({species.get(s, '')})" for s in samples]
-    width = max(9, 3 * (0.6 * len(active) + 1) + 0.08 * max(len(c) for c in cols))   # sample labels once (sharey)
+    width = max(9, len(METHODS) * (0.6 * len(active) + 1) + 0.08 * max(len(c) for c in cols))   # sample labels once (sharey)
     height = 0.35 * len(samples) + 0.06 * max(len(f) for f in active) + 2.2
 else:
     cols = [f"{s}\n({species.get(s, '')})" for s in samples]
-fig, axes = plt.subplots(1, 3, figsize=(width, height), sharey=True)
+fig, axes = plt.subplots(1, len(METHODS), figsize=(width, height), sharey=True)
 for ax, m in zip(axes, METHODS):
     for i, f in enumerate(active):
         for j, s in enumerate(samples):
@@ -217,7 +249,8 @@ for ax, m in zip(axes, METHODS):
             ax.add_patch(plt.Rectangle((x, y), 1, 1, facecolor=COLOURS[o], edgecolor="white", linewidth=1.5))
             label = {"paper": o if o != "TN" else "",
                      "conventional": f"{r['family_peptides']}" if r["family_peptides"] or o != "TN" else "",
-                     "noisy_or": f"{r['max_posterior']:.2f}" if r["proteins_in_graph"] else ""}[m]
+                     "noisy_or": f"{r['max_posterior']:.2f}" if r["proteins_in_graph"] else "",
+                     "family_call": f"{r['family_posterior']:.2f}\n{r['coherent_peptides']}" if r["proteins_in_graph"] else ""}[m]
             ax.text(x + 0.5, y + 0.5, label, ha="center", va="center", fontsize=7,
                     color="white" if o in ("TP", "FN") else "black")
     x_labels, y_labels = (active, cols) if vertical else (cols, active)
@@ -226,7 +259,8 @@ for ax, m in zip(axes, METHODS):
     ax.set_xticklabels(x_labels, rotation=45, ha="right", rotation_mode="anchor", fontsize=8)
     ax.set_yticks(np.arange(len(y_labels)) + 0.5); ax.set_yticklabels(y_labels, fontsize=8)
     ax.set_title(METHOD_LABEL[m] + {"paper": "", "conventional": "\nnumber: family-specific peptides",
-                                     "noisy_or": "\nnumber: highest posterior in the family"}[m], fontsize=9)
+                                     "noisy_or": "\nnumber: highest posterior in the family",
+                                     "family_call": "\nnumbers: family posterior, confident peptides on one protein"}[m], fontsize=9)
     ax.tick_params(length=0)
     for side in ax.spines.values():
         side.set_visible(False)
@@ -243,9 +277,9 @@ plt.close(fig)
 ### 2. Performance per method (as Figure 3 of the study)
 ###
 
-fig, ax = plt.subplots(figsize=(8, 3.8))
+fig, ax = plt.subplots(figsize=(9, 3.8))
 measures = [("sensitivity", "Sensitivity"), ("specificity", "Specificity"), ("variant_accuracy", "Variant accuracy")]
-width = 0.26
+width = 0.8 / len(METHODS)
 for k, m in enumerate(METHODS):
     r = metrics[metrics["method"] == m].iloc[0]
     vals = [r[c] for c, _ in measures]
@@ -253,8 +287,8 @@ for k, m in enumerate(METHODS):
     hi = np.array([r[f"{c}_ci_high"] for c, _ in measures], dtype=float)
     v = np.nan_to_num(np.array(vals, dtype=float))
     err = np.vstack([np.clip(v - np.nan_to_num(lo, nan=v), 0, None), np.clip(np.nan_to_num(hi, nan=v) - v, 0, None)])
-    bars = ax.bar(np.arange(3) + (k - 1) * width, v, width, label=METHOD_LABEL[m],
-                  color=["#7570b3", "#1b9e77", "#d95f02"][k], yerr=err, capsize=2, error_kw={"linewidth": 0.8})
+    bars = ax.bar(np.arange(3) + (k - (len(METHODS) - 1) / 2) * width, v, width, label=METHOD_LABEL[m],
+                  color=METHOD_COLOUR[m], yerr=err, capsize=2, error_kw={"linewidth": 0.8})
     for b, val, h in zip(bars, vals, np.nan_to_num(hi, nan=0)):
         ax.text(b.get_x() + b.get_width() / 2, max(b.get_height(), h) + 0.01, "n/a" if np.isnan(val) else f"{val:.0%}",
                 ha="center", va="bottom", fontsize=7)
@@ -267,7 +301,7 @@ res = "; ".join(f"{METHOD_LABEL[r.method].split(' (')[0]}: {r.median_variants_re
 ax.set_title(f"{len(samples)} samples × {len(families)} families, {int(variants.shape[0])} PCR variants\n{counts}\n"
              f"Variant correct = PCR variant among the reported best variants; median number reported: {res}\n"
              "Error bars: 95% bootstrap interval, resampling samples", fontsize=8)
-ax.legend(fontsize=7, loc="upper center", ncol=3, bbox_to_anchor=(0.5, -0.12), frameon=False)
+ax.legend(fontsize=7, loc="upper center", ncol=2, bbox_to_anchor=(0.5, -0.12), frameon=False)
 for side in ("top", "right"):
     ax.spines[side].set_visible(False)
 fig.savefig(out.performance, dpi=200, bbox_inches="tight")
@@ -284,6 +318,12 @@ spec = [((calls["max_posterior"] < t) & ~calls["truth"]).sum() / max((~calls["tr
 fig, ax = plt.subplots(figsize=(7, 4))
 ax.plot(grid, sens, color="#d95f02", label="Noisy-OR sensitivity")
 ax.plot(grid, spec, color="#d95f02", linestyle="--", label="Noisy-OR specificity")
+# family call: family posterior over the threshold, coherence rule fixed
+coh = calls["coherent_peptides"] >= int(fam_settings["min_coherent_peptides"])
+fsens = [((calls["family_posterior"] >= t) & coh & calls["truth"]).sum() / max(calls["truth"].sum(), 1) for t in grid]
+fspec = [(~((calls["family_posterior"] >= t) & coh) & ~calls["truth"]).sum() / max((~calls["truth"]).sum(), 1) for t in grid]
+ax.plot(grid, fsens, color=METHOD_COLOUR["family_call"], label="Noisy-OR family sensitivity")
+ax.plot(grid, fspec, color=METHOD_COLOUR["family_call"], linestyle="--", label="Noisy-OR family specificity")
 for m, colour in [("conventional", "#1b9e77"), ("paper", "#7570b3")]:
     r = metrics[metrics["method"] == m].iloc[0]
     ax.axhline(r["sensitivity"], color=colour, linewidth=1, label=f"{METHOD_LABEL[m]} sensitivity")
@@ -356,8 +396,8 @@ if variants.empty:
     placeholder(out.variant_resolution, "No PCR sequence variant in the evaluated samples.")
 else:
     fig, ax = plt.subplots(figsize=(8, 0.35 * len(variants) + 1.8))
-    colours = {"paper": "#7570b3", "conventional": "#1b9e77", "noisy_or": "#d95f02"}
-    offsets = {"paper": -0.22, "conventional": 0, "noisy_or": 0.22}
+    colours = METHOD_COLOUR
+    offsets = {m: (k - (len(METHODS) - 1) / 2) * 0.2 for k, m in enumerate(METHODS)}
     for m in METHODS:
         tied, correct = f"{m}_tied", f"{m}_correct"
         if tied not in variants:

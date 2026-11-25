@@ -53,7 +53,6 @@ rule generate_final_amr_report:
     input:
         posteriors=os.path.join(config["results_dir"], "inference/{sample}_noisy_or_posteriors.parquet"),
         edges=os.path.join(config["results_dir"], "inference/{sample}_edges.parquet"),
-        diann_report=os.path.join(config["results_dir"], "diann/{sample}_report.parquet"),
         fasta=get_fasta_for_sample,
         card_db=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta"),
         aro_index=os.path.join(config["results_dir"], "dbs/card/aro_index.tsv")
@@ -135,3 +134,26 @@ rule generate_master_summary:
         "../envs/inference.yaml"
     script:
         "../scripts/generate_master_summary.py"
+
+# Family calls that are not read off one isoform, and variant calls separately (amr_families.py):
+# family posterior over all groups of the family (+ proteome copies), coherence rule, variant only with a
+# variant-specific peptide. An extra step: the per-protein posteriors above are unchanged.
+FAMILY_CALLS = os.path.join(config["results_dir"], "inference/family_calls.tsv")
+
+rule call_families:
+    input:
+        edges=expand(os.path.join(config["results_dir"], "inference/{sample}_edges.parquet"), sample=SAMPLES),
+        reports=expand(os.path.join(config["results_dir"], "inference/{sample}_final_amr_report.parquet"), sample=SAMPLES),
+        species=SAMPLE_SPECIES
+    output:
+        calls=FAMILY_CALLS
+    params:
+        threshold=config["amr_visualization"]["posterior_threshold"],
+        settings=config["inference"]["family_calls"],
+        crap_prefix=config["crap"]["prefix"]
+    log:
+        os.path.join(config["results_dir"], "logs/inference/call_families.log")
+    conda:
+        "../envs/inference.yaml"
+    script:
+        "../scripts/call_families.py"

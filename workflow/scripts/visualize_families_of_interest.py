@@ -113,6 +113,8 @@ for sample, species in samples:
             "Family_Group": label,
             "Proteins_In_Graph": len(member_ids),
             f"Proteins_Posterior_GE_{threshold}": int((members["Posterior_Probability"] >= threshold).sum()),
+            # groups of indistinguishable proteins count once (their members all carry the group's posterior)
+            f"Groups_Posterior_GE_{threshold}": members.loc[members["Posterior_Probability"] >= threshold, "Group_ID"].nunique(),
             "Best_Protein": best["Protein_ID"].iloc[0] if len(best) else "",
             "Best_Gene": best["Gene_Name"].iloc[0] if len(best) else "",
             "Best_Posterior": float(best["Posterior_Probability"].iloc[0]) if len(best) else np.nan,
@@ -137,14 +139,15 @@ if detections["Proteins_In_Graph"].sum() == 0:
     placeholder(snakemake.output.posterior_heatmap, "No protein of the families of interest was identified.")
 else:
     best = detections.pivot(index="Family_Group", columns="Column", values="Best_Posterior").reindex(index=group_labels, columns=columns)
-    n_hc = detections.pivot(index="Family_Group", columns="Column", values=f"Proteins_Posterior_GE_{threshold}").reindex(index=group_labels, columns=columns)
+    n_hc = detections.pivot(index="Family_Group", columns="Column", values=f"Groups_Posterior_GE_{threshold}").reindex(index=group_labels, columns=columns)
     annot = best.round(2).astype(str).where(best.notna(), "") + np.where(n_hc.fillna(0) > 0, "\n(" + n_hc.fillna(0).astype(int).astype(str) + ")", "")
 
     # grey = no protein of the family identified
     sample_heatmap(snakemake.output.posterior_heatmap, best, samples, annot=annot, vertical_from_samples=vertical_from,
                    sample_width=0.9, feature_height=0.6, label_width=1,
                    title=f"AMR {set_label}: highest posterior per sample\n"
-                         f"(in brackets: proteins with posterior ≥ {threshold}; grey: no protein of the family identified)",
+                         f"(in brackets: groups of indistinguishable proteins with posterior ≥ {threshold}, a group counts once; "
+                         "grey: no protein of the family identified)",
                    feature_label="Family", title_fontsize=11, dpi=300, cmap="viridis", vmin=0, vmax=1,
                    cbar_kws={"label": "Highest posterior probability in the family"})
 
@@ -264,13 +267,14 @@ else:
     def pivot(col):
         return present.pivot(index="Family_Group", columns="Column", values=col).reindex(index=group_labels, columns=columns)
     tp, tg = pivot("Tied_Proteins"), pivot("Tied_Groups")
-    annot = tp.fillna(0).astype(int).astype(str) + "\n(" + tg.fillna(0).astype(int).astype(str) + ")"
-    annot = annot.where(tp.notna(), "")
-    family_sample_heatmap(tp, annot, snakemake.output.resolution,
+    # coloured by groups of indistinguishable proteins (a group counts once), the CARD proteins in brackets
+    annot = tg.fillna(0).astype(int).astype(str) + "\n(" + tp.fillna(0).astype(int).astype(str) + ")"
+    annot = annot.where(tg.notna(), "")
+    family_sample_heatmap(tg, annot, snakemake.output.resolution,
                           f"Isoform resolution of the detected families (best posterior ≥ {threshold}):\n"
-                          f"CARD proteins (groups) within {TIE} of the best posterior that share peptides with the best protein; "
-                          "1 = resolved", "Tied proteins (log)", "RdYlGn_r",
-                          LogNorm(vmin=1, vmax=max(2, float(tp.max().max()))))
+                          f"groups of indistinguishable proteins (in brackets: CARD proteins) within {TIE} of the best "
+                          "posterior that share peptides with the best protein; 1 = resolved", "Tied groups (log)",
+                          "RdYlGn_r", LogNorm(vmin=1, vmax=max(2, float(tg.max().max()))))
 
 
 ###

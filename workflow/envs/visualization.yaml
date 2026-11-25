@@ -4,8 +4,8 @@ channels:
   - defaults
 dependencies:
   - python=3.11
-  - pandas>=2.0
-  - pyarrow>=12.0
+  - pandas=2.2.3       # same version as the inference and fragpipe envs
+  - pyarrow>=12.0      # parquet files
   - seaborn>=0.12
   - matplotlib>=3.7
   - networkx>=3.1

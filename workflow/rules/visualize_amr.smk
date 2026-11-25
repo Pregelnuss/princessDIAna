@@ -17,9 +17,14 @@ rule visualize_amr_results:
 	input:
 		master_report=os.path.join(config["results_dir"], "inference/master_amr_report.parquet"),
 		edges=EDGES,
-		reports=REPORTS
+		reports=REPORTS,
+		family_calls=FAMILY_CALLS
 	output:
 		heatmap_per_sample=os.path.join(VIS, "amr_heatmap_per_sample.png"),
+		# CARD families split where CARD lists several ("Van ligase;glycopeptide resistance gene cluster")
+		family_split_heatmap=os.path.join(VIS, "amr_family_split_heatmap.png"),
+		# family calls and variants (amr_families.py), not read off one isoform
+		family_calls_heatmap=os.path.join(VIS, "family_calls_heatmap.png"),
 		isoform_heatmap_per_sample=os.path.join(VIS, "amr_isoform_heatmap_per_sample.png"),
 		drug_class=os.path.join(VIS, "amr_drug_class.png"),
 		mechanism=os.path.join(VIS, "amr_mechanism.png"),
@@ -172,6 +177,8 @@ rule evaluate_vs_paper:
 		threshold=AMR_VIS["posterior_threshold"],
 		min_family_peptides=config["evaluation"]["min_family_peptides"],
 		families=config["evaluation"]["families"],
+		family_settings=config["inference"]["family_calls"],
+		crap_prefix=config["crap"]["prefix"],
 		vertical_from_samples=VERTICAL_FROM
 	log:
 		os.path.join(config["results_dir"], "logs/evaluation/evaluate_vs_paper.log")
@@ -213,6 +220,7 @@ rule report_visualizations:
 		sensitivity_tsv=rules.foi_sensitivity.output.tsv,
 		sample_summary=os.path.join(config["results_dir"], "inference/sample_level_summary.tsv"),
 		sample_species=SAMPLE_SPECIES,
+		family_calls_table=FAMILY_CALLS,
 		graph_overview=rules.visualize_graph.output.overview,
 		graph_stats=rules.visualize_graph.output.stats,
 		bp_convergence=rules.visualize_graph.output.convergence,

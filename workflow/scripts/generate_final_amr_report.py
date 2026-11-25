@@ -101,7 +101,7 @@ def identify_proteotypic_peptides(edges_df):
     return edges_df
 
 
-def generate_final_amr_report(posteriors_path, edges_path, diann_report_path, 
+def generate_final_amr_report(posteriors_path, edges_path,
                               fasta_path, card_db_path, aro_index_path, sample_id, 
                               output_path, summary_path, log_path):
     """Generate a comprehensive, analysis-ready AMR report."""
@@ -113,7 +113,6 @@ def generate_final_amr_report(posteriors_path, edges_path, diann_report_path,
             log.write("Loading input data...\n")
             posteriors_df = pd.read_parquet(posteriors_path)
             edges_df = pd.read_parquet(edges_path)
-            diann_report = pd.read_parquet(diann_report_path)
             
             log.write(f"Loaded {len(posteriors_df)} proteins with posteriors\n")
             log.write(f"Loaded {len(edges_df)} peptide-protein edges\n")
@@ -225,14 +224,16 @@ def generate_final_amr_report(posteriors_path, edges_path, diann_report_path,
             # 11. Generate summary
             log.write("\n=== Generating Summary Statistics ===\n")
             
+            group_col = 'Group_ID' if 'Group_ID' in final_df.columns else 'Protein_ID'   # legacy: no groups
             summary_stats = {
                 'Sample_ID': sample_id,
                 'Total_Proteins_Inferred': len(final_df),
                 'Proteins_High_Confidence': len(final_df[final_df['Posterior_Probability'] >= 0.6]),
                 'Proteins_Very_High_Confidence': len(final_df[final_df['Posterior_Probability'] >= 0.9]),
-                'AMR_Candidates': len(final_df[final_df['Is_AMR_Candidate']]),
-                'AMR_High_Confidence': len(final_df[(final_df['Is_AMR_Candidate']) & 
-                                                    (final_df['Posterior_Probability'] >= 0.6)]),
+                # groups of indistinguishable proteins count once (their members all carry the group's posterior)
+                'AMR_Candidate_Groups': final_df.loc[final_df['Is_AMR_Candidate'], group_col].nunique(),
+                'AMR_High_Confidence_Groups': final_df.loc[final_df['Is_AMR_Candidate'] &
+                                                           (final_df['Posterior_Probability'] >= 0.6), group_col].nunique(),
                 'Total_Peptides_Evidence': edges_df['Peptide'].nunique(),
                 'Proteotypic_Peptides': edges_df[edges_df['Is_Proteotypic']]['Peptide'].nunique(),
                 'Mean_Posterior': float(final_df['Posterior_Probability'].mean()),
@@ -274,7 +275,6 @@ if __name__ == "__main__":
     generate_final_amr_report(
         posteriors_path=snakemake.input.posteriors,
         edges_path=snakemake.input.edges,
-        diann_report_path=snakemake.input.diann_report,
         fasta_path=snakemake.input.fasta,
         card_db_path=snakemake.input.card_db,
         aro_index_path=snakemake.input.aro_index,

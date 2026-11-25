@@ -34,6 +34,10 @@ def aggregate_all_samples(reports, species_path, master_parquet, master_tsv,
             
             # 3. Filter to AMR candidates only
             amr_df = combined_df[combined_df['Is_AMR_Candidate'] == True].copy()
+            # inference without grouping (noisy_or: legacy): every protein is its own group
+            if 'Group_ID' not in amr_df.columns:
+                amr_df['Group_ID'] = amr_df['Protein_ID']
+            amr_df['Group_ID'] = amr_df['Group_ID'].fillna(amr_df['Protein_ID'])
             log.write(f"Filtered to {len(amr_df)} AMR candidate rows\n")
             
             if amr_df.empty:
@@ -95,11 +99,13 @@ def aggregate_all_samples(reports, species_path, master_parquet, master_tsv,
                 summary_rows.append({
                     'Sample_ID': sample_id,
                     'Species': species,
-                    'Total_AMR_Genes_Detected': sample_data['Gene_Name'].nunique(),
-                    'High_Confidence_AMR_Genes': sample_data[sample_data['Is_High_Confidence']]['Gene_Name'].nunique(),
+                    # groups of indistinguishable proteins count once: all members of a group carry the group's
+                    # posterior, counting members would count e.g. 200 identical CTX-M isoforms as 200 detections
+                    'AMR_Groups_In_Graph': sample_data['Group_ID'].nunique(),
+                    'High_Confidence_AMR_Groups': sample_data[sample_data['Is_High_Confidence']]['Group_ID'].nunique(),
                     'AMR_Classes_Detected': '; '.join(sorted(sample_data['AMR_Class'].unique())),
-                    'Top_AMR_Genes': '; '.join(
-                        sample_data.nlargest(5, 'Posterior_Probability')['Gene_Name'].tolist()
+                    'Top_AMR_Groups': '; '.join(   # the 5 best groups, by their representative gene
+                        sample_data.drop_duplicates('Group_ID').nlargest(5, 'Posterior_Probability')['Gene_Name'].astype(str).tolist()
                     ),
                     'Total_Peptides_Evidence': int(sample_data['Total_Peptides'].sum()),
                     'Proteotypic_Peptides_Evidence': int(sample_data['Proteotypic_Peptides'].sum()),
@@ -116,7 +122,9 @@ def aggregate_all_samples(reports, species_path, master_parquet, master_tsv,
             log.write(f"Total samples processed: {len(sample_names)}\n")
             log.write(f"Total unique AMR genes detected: {master_df['Gene_Name'].nunique()}\n")
             log.write(f"Total unique AMR classes detected: {master_df['AMR_Class'].nunique()}\n")
-            log.write(f"Total high-confidence AMR detections: {master_df['Is_High_Confidence'].sum()}\n")
+            hc = master_df[master_df['Is_High_Confidence']]
+            log.write(f"Total high-confidence AMR detections: {hc[['Sample_ID', 'Group_ID']].drop_duplicates().shape[0]} "
+                      f"groups of indistinguishable proteins ({len(hc)} CARD proteins)\n")
             
             log.write("\n=== AMR Class Distribution ===\n")
             class_counts = master_df.groupby('AMR_Class')['Gene_Name'].nunique().sort_values(ascending=False)

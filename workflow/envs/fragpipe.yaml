@@ -6,5 +6,5 @@ dependencies:
   - openjdk=17          # DIA-Umpire 2.2.8 does not start with newer Java versions
   - philosopher=5.1.0
   - python=3.11
-  - numpy               # msfragger_pep_split.py
-  - pandas
+  - numpy               # msfragger_pep_split.py (FragPipe's split database search)
+  - pandas=2.2.3        # infer_taxon.py, summarize_species_id.py, msfragger_pep_split.py; same version as the other envs

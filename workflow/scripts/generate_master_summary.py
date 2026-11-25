@@ -30,10 +30,15 @@ def generate_master_summary(master_report_path, summary_report_path,
             summary_lines.append("OVERALL STATISTICS")
             summary_lines.append("-" * 80)
             summary_lines.append(f"Total samples processed: {master['Sample_ID'].nunique()}")
-            summary_lines.append(f"Total AMR detections: {len(master)}")
-            summary_lines.append(f"Total high-confidence detections (posterior ≥ {snakemake.params.threshold}): {len(high_conf)}")
-            summary_lines.append(f"Unique AMR genes detected: {master['Gene_Name'].nunique()}")
-            summary_lines.append(f"Unique AMR genes with high confidence: {high_conf['Gene_Name'].nunique()}")
+            # Counts are groups of indistinguishable proteins per sample (a group counts once): its members all
+            # carry the group's posterior, counting them would make e.g. 200 identical CTX-M isoforms 200 detections
+            n_groups = lambda d: d[['Sample_ID', 'Group_ID']].drop_duplicates().shape[0]
+            summary_lines.append("(detections = groups of indistinguishable proteins per sample; CARD proteins in brackets)")
+            summary_lines.append(f"Total AMR detections: {n_groups(master)} ({len(master)})")
+            summary_lines.append(f"Total high-confidence detections (posterior ≥ {snakemake.params.threshold}): "
+                                 f"{n_groups(high_conf)} ({len(high_conf)})")
+            summary_lines.append(f"Unique AMR genes detected (names of all group members): {master['Gene_Name'].nunique()}")
+            summary_lines.append(f"Unique AMR genes with high confidence (names of all group members): {high_conf['Gene_Name'].nunique()}")
             summary_lines.append(f"Unique AMR classes detected: {master['AMR_Class'].nunique()}")
             summary_lines.append("")
             
@@ -120,7 +125,7 @@ def generate_master_summary(master_report_path, summary_report_path,
             
             summary_lines.append("HIGH-CONFIDENCE AMR DETECTIONS")
             summary_lines.append("-" * 80)
-            summary_lines.append(f"Total high-confidence detections: {len(high_conf)}")
+            summary_lines.append(f"Total high-confidence detections (groups): {n_groups(high_conf)}")
             summary_lines.append(f"Unique genes with high confidence: {high_conf['Gene_Name'].nunique()}")
             summary_lines.append(f"Samples with at least one high-confidence detection: {high_conf['Sample_ID'].nunique()}")
             summary_lines.append("")

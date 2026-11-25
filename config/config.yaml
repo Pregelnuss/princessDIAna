@@ -17,10 +17,6 @@ input_format: "raw"
 # Directory where all intermediate and final results will be saved:
 results_dir: "results"
 
-# If a reference database already exists, name it as follows and put into the directory:
-# If there is none, it will be automatically downloaded, settings for that below (DATABASES)
-user_final_db: "" #"resources/dbs/final_db.fasta"
-
 # Sample metadata (TSV with the columns Sample_ID and Confirmed_TaxID), optional.
 # file: "" -> no metadata, the species is always identified by Aim 1 (SPECIES IDENTIFICATION below)
 # use_for_aim2: true  -> the metadata TaxIDs are used directly for the targeted search, Aim 1 is skipped
@@ -33,38 +29,18 @@ metadata:
 ### DATABASES
 ###
 
-# ESKAPE species to be downloaded from UniProt, the list can be extended as wished:
-# short_key -> NCBI TaxID
-# check: https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi
-eskape_species:
-    efaecium: 1352          # Enterococcus faecium
-    saureus: 1280           # Staphylococcus aureus
-    kpneumoniae: 573        # Klebsiella pneumoniae
-    abaumannii: 470         # Acinetobacter baumannii
-    paeruginosa: 287        # Pseudomonas aeruginosa
-    enterobactercloacae: 550       # Enterobacter cloacae, 547 didn't have reviewed(?)
-    citrobacter: 546
-    enterobacterhormae: 158836
-    enterobacterroggen: 1812935
-    ecoli: 562
-    kgrimontii: 2058152
-    koxytoca: 571
-    kquasi: 1463165
-    morganella: 582
-    proteus: 584
-    shigella: 624
-
+# Every targeted database (Aim 2) = UniProt proteome of the sample's species + CARD + cRAP
+# (the species' TaxID comes from the metadata or Aim 1, see SPECIES IDENTIFICATION below)
 
 # cRAP
 crap:
-    url: "ftp://ftp.thegpm.org/fasta/cRAP" 
+    url: "ftp://ftp.thegpm.org/fasta/cRAP/crap.fasta"
     prefix: "cRAP_"           # Appended to contaminant headers for easy filtering afterwards
 
 # UniProt 
 uniprot:
   base_url: "https://rest.uniprot.org"
   stream_endpoint: "/uniprotkb/stream"
-  reviewed_only: true       # "false" to download unreviewed (TrEMBL) too
 
 # CARD
 card:
@@ -116,6 +92,18 @@ inference:
                                   # on proteins with identical peptide sets (e.g. proteome AdeB vs CARD adeB)
   tolerance: 0.0001               # stop when no posterior changes more than this
   max_iterations: 200
+  # Family calls (inference/family_calls.tsv, an extra step after the per-protein posteriors): the family
+  # posterior combines all groups of the family instead of reading the best isoform, a call also needs
+  # min_coherent_peptides confident peptides on one protein of the family; the variant is only reported
+  # with a variant-specific peptide (see workflow/scripts/amr_families.py). Threshold: posterior_threshold.
+  family_calls:
+    confident_pep: 0.01           # a peptide counts as confident up to this DIA-NN PEP
+    min_coherent_peptides: 3      # confident peptides on a single protein of the family (cf. the study: >= 3)
+    homolog_min_peptides: 3       # a proteome protein counts as a copy/homolog of a CARD family with at least
+    homolog_min_shared: 0.8       # this many peptides, of which this share also belong to the family's CARD proteins
+    # CARD catch-all buckets (part of the family name): members span several subfamilies, so a peptide they
+    # share with a defined family (OXA-23-like, OXA-51-like, ...) counts for the defined family only
+    catch_all_families: ["without subfamily"]
 
 ###
 ### AMR VISUALIZATION (Aims 2 + 3)
@@ -209,6 +197,9 @@ reports:
     posterior_vs_peptides: true
     factor_graph: true
     amr_detections: true
+    family_split_heatmap: true      # CARD families split where CARD lists several
+    family_calls_heatmap: true      # family calls (not from one isoform) and resolved variants
+    family_calls_table: true
     # family subsets (amr_visualization: family_subsets), each switch applies to every subset
     subset_posterior_heatmap: true
     subset_resolution: true

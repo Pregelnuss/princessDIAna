@@ -1,41 +1,7 @@
 import os
 
-# Is the final database provided by the user or should it be downloaded?
-def get_final_database(wildcards):
-    # Check if the file is in resources/dbs/ as stated in the config
-    if os.path.exists(config["user_final_db"]):
-        return config["user_final_db"]
-    # If missing, go to the pipeline's automated build output so that all rules to download will be run
-    return os.path.join(config["results_dir"], "dbs/final/automated_final_db.fasta")
-
-# Automated download of all databases and concatenation:
-# UniProt
-rule download_uniprot:
-    output:
-        os.path.join(config["results_dir"], "dbs/eskape/{species_key}_downloaded.fasta")
-    log:
-        "logs/download_uniprot/{species_key}.log"
-    params:
-        base_url=config["uniprot"]["base_url"],
-        endpoint=config["uniprot"]["stream_endpoint"],
-        taxid=lambda wildcards: config["eskape_species"][wildcards.species_key],
-        query_filter="%20AND%20(reviewed:true)" if config["uniprot"]["reviewed_only"] else ""
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p "$(dirname '{output}')" "$(dirname '{log}')"
-        
-        URL="{params.base_url}{params.endpoint}?format=fasta&query=(organism_id:{params.taxid}){params.query_filter}"
-        
-        curl -L -f --connect-timeout 30 --max-time 600 --retry 3 \
-            "$URL" -o "{output}" 2> "{log}"
-            
-        if [ ! -s "{output}" ]; then
-            echo "ERROR: Download failed or file empty for {wildcards.species_key}" >&2
-            exit 1
-        fi
-        """
-# bash strict mode, -f: hard failure if 404/500 error, -s: if file exists and size>0
+# Downloads of the databases that go into every targeted database (Aim 2): cRAP and CARD.
+# The proteome of the identified species is fetched by fetch_reference_proteome (species_id.smk).
 
 # cRAP
 rule process_crap:
@@ -44,7 +10,7 @@ rule process_crap:
     log:
         "logs/crap_processing.log"
     params:
-        url="ftp://ftp.thegpm.org/fasta/cRAP/crap.fasta",
+        url=config["crap"]["url"],
         prefix=config["crap"]["prefix"]
     shell:
         """
@@ -88,17 +54,3 @@ rule download_card:
         rm -rf "$TMP_DIR"
         """
 # unpack archived database bundle into a temp dir next to the output, keep the protein FASTA(s) and the ARO index
-
-# Concatenate all databases from above into sinlge fasta
-rule build_complete_db:
-    input:
-        eskape=expand(os.path.join(config["results_dir"], "dbs/eskape/{sp}_downloaded.fasta"), sp=config["eskape_species"].keys()),
-        crap=os.path.join(config["results_dir"], "dbs/crap/crap_processed.fasta"),
-        card=os.path.join(config["results_dir"], "dbs/card/card_downloaded.fasta")
-    output:
-        os.path.join(config["results_dir"], "dbs/final/automated_final_db.fasta")
-    shell:
-        """
-        mkdir -p "$(dirname '{output}')"
-        cat {input.eskape} {input.crap} {input.card} > {output}
-        """
