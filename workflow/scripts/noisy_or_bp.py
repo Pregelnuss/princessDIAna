@@ -36,7 +36,7 @@ def noisy_or_bp(edges, prior, leak, inhibition, damping, tolerance, max_iteratio
     edges = edges.groupby(["Peptide", "Protein_ID"], as_index=False)["PEP"].min()
 
     # proteins with identical peptide sets -> one node, named after its first member
-    peptide_sets = edges.groupby("Protein_ID")["Peptide"].agg(lambda x: "\x00".join(sorted(x)))
+    peptide_sets = edges.groupby("Protein_ID")["Peptide"].agg(lambda x: ";".join(sorted(x))) #changed because some probabilities were falsly at 1 (otherwise the key is only the alphabetically first peptide fuck"
     if group_indistinguishable:
         group_of = peptide_sets.reset_index().groupby("Peptide")["Protein_ID"].transform("min")
         group_of.index = peptide_sets.index
