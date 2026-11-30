@@ -188,6 +188,31 @@ rule evaluate_vs_paper:
 		"../scripts/evaluate_vs_paper.py"
 
 
+# AMR family calls outside the study's PCR panel: acquired vs chromosomal, with an educated guess of their
+# phenotypic relevance from the study's AST (table S7). Needs the supplement, so it runs with the evaluation.
+NEW_CALLS = os.path.join(EVAL, "new_calls")
+
+rule new_amr_calls:
+	input:
+		family_calls=FAMILY_CALLS,
+		aro_index=os.path.join(config["results_dir"], "dbs/card/aro_index.tsv"),
+		supplement=config["evaluation"]["paper_supplement"] or []
+	output:
+		calls=os.path.join(NEW_CALLS, "new_calls.tsv"),
+		by_drug=os.path.join(NEW_CALLS, "new_calls_by_drug.tsv"),
+		summary=os.path.join(NEW_CALLS, "new_calls_summary.tsv"),
+		families=os.path.join(NEW_CALLS, "new_calls_families.tsv"),
+		png=os.path.join(NEW_CALLS, "new_calls.png")
+	params:
+		families=config["evaluation"]["families"]
+	log:
+		os.path.join(config["results_dir"], "logs/evaluation/new_amr_calls.log")
+	conda:
+		"../envs/visualization.yaml"
+	script:
+		"../scripts/new_amr_calls.py"
+
+
 # AMR report: all AMR visualisations with a short description in one self-contained HTML file, plus the
 # targeted databases and settings (sections: config reports: amr). The evaluation is included when
 # evaluation: paper_supplement is set. Aim 1 has its own report (species_id_report in species_id.smk).
@@ -226,6 +251,7 @@ rule report_visualizations:
 		bp_convergence=rules.visualize_graph.output.convergence,
 		targeted_dbs=targeted_dbs,
 		**({f"eval_{k}": v for k, v in rules.evaluate_vs_paper.output.items()} if EVALUATE else {}),
+		**({f"new_{k}": v for k, v in rules.new_amr_calls.output.items()} if EVALUATE else {}),
 		**subset_outputs()
 	output:
 		html=AMR_REPORT,

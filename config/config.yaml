@@ -176,6 +176,9 @@ reports:
     eval_posterior_vs_peptides: true
     eval_threshold: true
     eval_posteriors: true
+    # AMR families outside the study's panel (rule new_amr_calls, also only with evaluation: paper_supplement)
+    new_calls: true           # acquired vs chromosomal, AST guess from table S7, figure and tables
+    new_calls_by_drug: true   # resistances per sample and antibiotic that the PCR genes do not explain
     # graph and inference
     graph: true
     bp_convergence: true

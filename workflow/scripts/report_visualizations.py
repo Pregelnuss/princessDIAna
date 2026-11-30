@@ -134,7 +134,7 @@ SUBSET_FIGURES = ["posterior_heatmap", "resolution", "isoform_heatmap", "peptide
 FOI_DESCRIPTIONS = {name: (title, description) for name, title, description in FIGURES[0][1]}
 
 KNOWN = (["overview", "databases", "evaluation", "graph", "bp_convergence", "factor_graphs", "coverage", "detections",
-          "amr_detections", "subset_detections", "family_calls_table"]
+          "amr_detections", "subset_detections", "family_calls_table", "new_calls", "new_calls_by_drug"]
          + [name for _, figures in FIGURES for name, _, _ in figures] + [name for name, _, _ in EVAL_FIGURES]
          + [f"subset_{name}" for name in SUBSET_FIGURES])
 on = Toggles(p.toggles, KNOWN, "amr")
@@ -228,6 +228,51 @@ if "eval_metrics" in inp.keys():
         + table(metrics) + "<h3>Variants</h3>" + table(variant_calls))
     for name, title, description in EVAL_FIGURES:
         add(name, f"Evaluation: {title}", f"<p>{esc(description)}</p>{image(inp[name])}")
+
+# AMR families outside the study's panel (rule new_amr_calls, runs with the evaluation)
+if "new_calls" in inp.keys():
+    new = pd.read_csv(inp.new_calls, sep="\t", dtype={"Sample_ID": str})
+    new_summary = pd.read_csv(inp.new_summary, sep="\t")
+    new_families = pd.read_csv(inp.new_families, sep="\t")
+    by_drug = pd.read_csv(inp.new_by_drug, sep="\t", dtype={"Sample_ID": str})
+    origin_counts = new["Origin"].value_counts().to_dict()
+    add("new_calls", "New AMR calls: families outside the study's panel",
+        f"<p>{len(new)} family calls in {new['Sample_ID'].nunique()} samples whose called gene is not one of the "
+        "study's 29 panel families (config: evaluation: families); calls in a panel family with a non-panel gene "
+        "(e.g. AAC(6')-Ii, OXA-51-like) are kept and flagged In_Panel_Family. Origin: "
+        + ", ".join(f"{k} {v}" for k, v in origin_counts.items()) + ".</p>"
+        "<p><b>Origin</b>, per called gene, first rule that applies: <i>chromosomal</i> = known intrinsic gene of "
+        "the genus or a CARD model named after the species (e.g. Ecol_acrA); <i>acquired</i> = typically mobile "
+        "gene family (sul, dfr, aminoglycoside-modifying enzymes, armA/rmt, erm, mph, cat, ...), also when the "
+        "reference proteome has a copy (reference proteomes include plasmids); <i>likely chromosomal</i> = a copy "
+        "in the species' reference proteome, or only efflux, porin or target-alteration mechanisms; <i>likely "
+        "acquired</i> = everything else; <i>mixed</i> = genes of different origin in one call.</p>"
+        "<p><b>AST guess</b> from table S7 of the study, which lists the antibiotics each isolate is resistant to. "
+        "Gram-negatives were tested with AMP, FOX, CTX, CAZ, MEM, GEN, KAN, NAL, CIP and COL (methods of the "
+        "study); for staphylococci and enterococci the tested set is every antibiotic resistant in any isolate "
+        "of the genus. A tested antibiotic that is not listed is <i>assumed</i> susceptible. The CARD drug classes "
+        "of the called gene are mapped to the tested antibiotics; the PCR genes of the isolate explain what their "
+        "functional group in S7 (narrow/broad spectrum BLA, ESBL, carbapenemase, aminoglycoside, quinolones, "
+        "colistin, MRSA, VRE) covers according to S13. <i>candidate</i>: resistant to an antibiotic that no PCR "
+        "gene explains, the call is a possible explanation (weak for chromosomal genes, which need overexpression "
+        "or mutation, and for quinolones, usually gyrA/parC mutations); <i>consistent, explained</i>: resistant, "
+        "but already explained by the PCR genes; <i>no phenotype</i>: present, isolate susceptible; <i>not "
+        "testable</i>: drug class not tested (sulfonamides, trimethoprim, phenicols, ...). The reasoning per call "
+        "is in AST_Reasoning. This is an educated guess, not a validation: only the PCR panel and the AST are "
+        "ground truth.</p>"
+        + image(inp.new_png)
+        + "<h3>Calls per origin and AST guess</h3>" + table(new_summary)
+        + "<h3>Per family</h3>" + table(new_families)
+        + f"<h3>All new calls</h3><p>Also in <code>{esc(inp.new_calls)}</code>.</p>" + table(new))
+    interesting = by_drug[by_drug["Verdict"].isin(["explained only by new acquired call(s)",
+                                                   "only chromosomal candidates", "unexplained"])]
+    verdicts = by_drug[by_drug["AST"] == "R"]["Verdict"].value_counts().to_dict()
+    add("new_calls_by_drug", "New AMR calls: resistances per sample and antibiotic",
+        f"<p>Every resistant result of the AST (S7) of the samples, and what explains it: "
+        + ", ".join(f"{k} {v}" for k, v in verdicts.items()) + ". Shown are the resistances that the PCR genes "
+        "do not explain, with the new acquired and chromosomal calls whose drug classes cover the antibiotic; "
+        f"all samples and antibiotics, susceptible ones included, are in <code>{esc(inp.new_by_drug)}</code>.</p>"
+        + table(interesting))
 
 graph_stats = pd.read_csv(inp.graph_stats, sep="\t", dtype={"Sample_ID": str})
 add("graph", "Peptide-protein graph and posteriors",
