@@ -54,8 +54,11 @@ os.makedirs(os.path.dirname(out.family_calls), exist_ok=True)
 
 s9 = pd.read_excel(snakemake.input.supplement, sheet_name="S9", dtype=str)
 s8 = pd.read_excel(snakemake.input.supplement, sheet_name="S8", dtype=str)
-s9["ID"] = s9["ID"].str.strip()
-s8["ID"] = s8["ID"].str.strip()
+# The supplement writes three isolates with hyphens where the raw files (PXD056051) use underscores;
+# map them to the pipeline's sample names (the supplement itself stays unchanged)
+SUPPLEMENT_ID_MAP = {"667-17": "667_17", "457-19-1": "457_19_1", "547-13": "547_13"}
+s9["ID"] = s9["ID"].str.strip().replace(SUPPLEMENT_ID_MAP)
+s8["ID"] = s8["ID"].str.strip().replace(SUPPLEMENT_ID_MAP)
 missing = sorted(set(families) - set(s9.columns))
 if missing:
     raise ValueError(f"evaluation: families {missing} are not columns of table S9 ({list(s9.columns[1:])})")
