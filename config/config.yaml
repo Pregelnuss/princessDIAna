@@ -46,6 +46,9 @@ uniprot:
 card:
   url: "https://card.mcmaster.ca/latest/data"
   only_homolog_models: true # "false" to get everything (variants, over-expression etc.)
+  # CARD's Antibiotic Resistance Ontology (aro.obo): which antibiotics and drug classes each gene confers
+  # resistance to, used to compare the AMR calls with the AST of the study (rule new_amr_calls)
+  ontology_url: "https://card.mcmaster.ca/latest/ontology"
   # "true" might be a better choice to reduce search space and exlude SNPs/wild type nucleotide sequences
 
 ###
@@ -177,7 +180,7 @@ reports:
     eval_threshold: true
     eval_posteriors: true
     # AMR families outside the study's panel (rule new_amr_calls, also only with evaluation: paper_supplement)
-    new_calls: true           # acquired vs chromosomal, AST guess from table S7, figure and tables
+    new_calls: true           # origin (CARD + reference proteome), AST guess from table S7 via the CARD ontology
     new_calls_by_drug: true   # resistances per sample and antibiotic that the PCR genes do not explain
     # graph and inference
     graph: true

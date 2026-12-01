@@ -54,3 +54,34 @@ rule download_card:
         rm -rf "$TMP_DIR"
         """
 # unpack archived database bundle into a temp dir next to the output, keep the protein FASTA(s) and the ARO index
+
+
+# CARD annotation for the interpretation of the AMR calls (rule new_amr_calls): the Antibiotic Resistance
+# Ontology (gene -> antibiotics / drug classes it confers resistance to, antibiotic -> drug class) and CARD's
+# pathogen abbreviations (the species prefixes of CARD model names such as Ecol_acrA). A separate rule, so
+# that adding it does not change the outputs of download_card and does not rerun the searches.
+# Note: both use CARD's "latest" release; the release can differ from the one of download_card if they are
+# downloaded at different times (the versions are written to the log).
+rule download_card_annotation:
+    output:
+        obo=os.path.join(config["results_dir"], "dbs/card/aro.obo"),
+        pathogens=os.path.join(config["results_dir"], "dbs/card/shortname_pathogens.tsv")
+    log:
+        "logs/card_annotation_download.log"
+    params:
+        ontology_url=config["card"].get("ontology_url", "https://card.mcmaster.ca/latest/ontology")
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p "$(dirname '{output.obo}')" "$(dirname '{log}')"
+        TMP_DIR=$(mktemp -d -p "$(dirname '{output.obo}')")
+        curl -L -f --connect-timeout 30 --max-time 600 --retry 3             "{params.ontology_url}" -o "$TMP_DIR/ontology.tar.bz2" 2> "{log}"
+        tar -xjf "$TMP_DIR/ontology.tar.bz2" -C "$TMP_DIR"
+        curl -L -f --connect-timeout 30 --max-time 600 --retry 3             "{config[card][url]}" -o "$TMP_DIR/card_data.tar.bz2" 2>> "{log}"
+        tar -xjf "$TMP_DIR/card_data.tar.bz2" -C "$TMP_DIR" ./shortname_pathogens.tsv ./card.json
+        python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('CARD data version', d.get('_version'))"             "$TMP_DIR/card.json" >> "{log}"
+        grep -m1 '^date:' "$TMP_DIR/aro.obo" | sed 's/^/ARO ontology /' >> "{log}" || true
+        mv "$TMP_DIR/aro.obo" "{output.obo}"
+        mv "$TMP_DIR/shortname_pathogens.tsv" "{output.pathogens}"
+        rm -rf "$TMP_DIR"
+        """

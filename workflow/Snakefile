@@ -16,7 +16,7 @@ include: "rules/visualize_amr.smk"
 # Rules that download from the internet run in the main Snakemake process (login node on an HPC), all others
 # are submitted as jobs; compute nodes often have no internet access
 localrules: download_pass1_db, download_diaumpire, download_msfragger_split_script, download_taxdump,
-	download_card, process_crap, download_diann_binary, fetch_reference_proteome,
+	download_card, download_card_annotation, process_crap, download_diann_binary, fetch_reference_proteome,
 	all, species_id, amr_report, aim1, aim2, aim3, final_report
 
 

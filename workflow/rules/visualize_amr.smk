@@ -196,6 +196,8 @@ rule new_amr_calls:
 	input:
 		family_calls=FAMILY_CALLS,
 		aro_index=os.path.join(config["results_dir"], "dbs/card/aro_index.tsv"),
+		aro_obo=rules.download_card_annotation.output.obo,
+		pathogens=rules.download_card_annotation.output.pathogens,
 		supplement=config["evaluation"]["paper_supplement"] or []
 	output:
 		calls=os.path.join(NEW_CALLS, "new_calls.tsv"),
