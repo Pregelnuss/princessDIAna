@@ -188,6 +188,32 @@ rule evaluate_vs_paper:
 		"../scripts/evaluate_vs_paper.py"
 
 
+# Performance against PCR/NGS over the prior x leak grid (both Noisy-OR methods). Not part of the report;
+# run on its own: snakemake --use-conda -c 8 results/evaluation/grid_metrics.tsv
+rule evaluate_grid:
+	input:
+		supplement=config["evaluation"]["paper_supplement"] or [],
+		edges=EDGES,
+		reports=REPORTS
+	output:
+		metrics=os.path.join(EVAL, "grid_metrics.tsv"),
+		calls=os.path.join(EVAL, "grid_calls.tsv")
+	params:
+		threshold=AMR_VIS["posterior_threshold"],
+		priors=AMR_VIS.get("sensitivity", {}).get("priors", [0.001, 0.01, 0.1]),
+		leaks=AMR_VIS.get("sensitivity", {}).get("leak_probabilities", [0.0001, 0.001, 0.01]),
+		inference=config["inference"],
+		families=config["evaluation"]["families"],
+		family_settings=config["inference"]["family_calls"],
+		crap_prefix=config["crap"]["prefix"]
+	log:
+		os.path.join(config["results_dir"], "logs/evaluation/evaluate_grid.log")
+	conda:
+		"../envs/visualization.yaml"
+	script:
+		"../scripts/evaluate_grid.py"
+
+
 # AMR family calls outside the study's PCR panel: acquired vs chromosomal, with an educated guess of their
 # phenotypic relevance from the study's AST (table S7). Needs the supplement, so it runs with the evaluation.
 NEW_CALLS = os.path.join(EVAL, "new_calls")
