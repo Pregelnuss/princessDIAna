@@ -73,13 +73,13 @@ sns.heatmap(matrix, cmap="viridis", vmin=0, vmax=1, annot=matrix.round(2), fmt="
 conf = f"prior {float(inf['prior']):g}\nleak {float(inf['leak_probability']):g}"
 if conf in col_order:
     j = col_order.index(conf)
-    ax.add_patch(plt.Rectangle((j, 0), 1, len(matrix), fill=False, edgecolor="red", linewidth=2))
+    ax.add_patch(plt.Rectangle((j, 0), 1, len(matrix), fill=False, edgecolor="#0072B2", linewidth=2))
 fams = [r.split(" | ")[0] for r in row_order]
 for i in range(1, len(fams)):
     if fams[i] != fams[i - 1]:
         ax.axhline(i, color="black", linewidth=1)
 ax.set_title("Families of interest: highest posterior over the Noisy-OR prior and leak probability\n"
-             f"(red frame: configured values; a call is robust if it stays on one side of {threshold} along the row)",
+             f"(blue frame: configured values; a call is robust if it stays on one side of {threshold} along the row)",
              fontsize=10)
 ax.set_xlabel("")
 ax.set_ylabel("Family | sample")

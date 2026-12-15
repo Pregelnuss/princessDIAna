@@ -216,7 +216,7 @@ def family_count_heatmap(column, path, ylabel, title):
     sample_heatmap(path, counts, samples, vertical_from_samples=vertical_from, sample_width=0.9, feature_height=0.32,
                    label_width=3.5, annot_fontsize=7, linewidths=0.5, facecolor="#f4f4f4",
                    annot=counts.fillna(0).astype(int).astype(str).where(counts.notna(), ""),
-                   title=title, feature_label=ylabel, cmap="YlOrRd",
+                   title=title, feature_label=ylabel, cmap="Blues",
                    cbar_kws={"label": "Detected CARD AMR gene families"})
 
 
@@ -243,9 +243,9 @@ else:
         d = groups[groups["Sample_ID"] == s]
         x = d["Total_Peptides"] * np.exp(rng.uniform(-0.12, 0.12, len(d)))
         unique = d["Proteotypic_Peptides"] > 0
-        ax.scatter(x[~unique], d.loc[~unique, "Posterior_Probability"], s=10, alpha=0.6, color="#d95f02",
+        ax.scatter(x[~unique], d.loc[~unique, "Posterior_Probability"], s=10, alpha=0.6, color="#E69F00",
                    label="shared peptides only")
-        ax.scatter(x[unique], d.loc[unique, "Posterior_Probability"], s=10, alpha=0.6, color="#1b9e77",
+        ax.scatter(x[unique], d.loc[unique, "Posterior_Probability"], s=10, alpha=0.6, color="#0072B2",
                    label="≥ 1 peptide unique to the protein")
         ax.axhline(threshold, color="grey", linestyle=":", linewidth=1)
         ax.set_xscale("log")

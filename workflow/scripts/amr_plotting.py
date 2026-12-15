@@ -147,11 +147,11 @@ def draw_local_factor_graph(G, ax, title, n_hidden=0, cmap="viridis"):
     nx.draw_networkx_edges(G, pos, ax=ax, edge_color="#999999", width=0.8)
     nx.draw_networkx_nodes(G, pos, nodelist=proteins, ax=ax, node_shape="s", node_size=500,
                            node_color=[G.nodes[n]["posterior"] for n in proteins], cmap=cmap, vmin=0, vmax=1,
-                           edgecolors=["red" if G.nodes[n]["target"] else "black" for n in proteins],
+                           edgecolors=["#E69F00" if G.nodes[n]["target"] else "black" for n in proteins],
                            linewidths=[2.5 if G.nodes[n]["target"] else 0.8 for n in proteins])
     nx.draw_networkx_nodes(G, pos, nodelist=peptides, ax=ax, node_shape="o", node_size=120,
                            node_color=[1 - G.nodes[n]["pep"] for n in peptides], cmap="Greys", vmin=0, vmax=1,
-                           edgecolors=["orange" if G.nodes[n]["shared"] else "black" for n in peptides], linewidths=1.2)
+                           edgecolors=["#56B4E9" if G.nodes[n]["shared"] else "black" for n in peptides], linewidths=1.2)
     for n in proteins:
         x, y = pos[n]
         p = G.nodes[n]["posterior"]
@@ -164,7 +164,7 @@ def draw_local_factor_graph(G, ax, title, n_hidden=0, cmap="viridis"):
     sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
     ax.figure.colorbar(sm, ax=ax, fraction=0.03, pad=0.25, label="Protein posterior probability")
     note = f"  (+{n_hidden} more proteins not shown)" if n_hidden else ""
-    ax.set_title(f"{title}\nsquares: proteins (red frame: target), circles: peptides "
-                 f"(dark: low PEP, orange frame: shared){note}", fontsize=9)
+    ax.set_title(f"{title}\nsquares: proteins (orange frame: target), circles: peptides "
+                 f"(dark: low PEP, light blue frame: shared){note}", fontsize=9)
     ax.margins(x=0.45, y=0.05)
     ax.axis("off")

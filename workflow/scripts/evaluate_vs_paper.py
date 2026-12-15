@@ -43,7 +43,7 @@ METHODS = ["paper", "conventional", "noisy_or", "family_call"]
 METHOD_LABEL = {"paper": "Paper (rawDIAtect)", "conventional": f"Conventional (≥{min_peptides} family peptides)",
                 "noisy_or": f"Noisy-OR (P ≥ {threshold})",
                 "family_call": f"Noisy-OR family (P ≥ {threshold}, ≥{fam_settings['min_coherent_peptides']} on one protein)"}
-METHOD_COLOUR = {"paper": "#7570b3", "conventional": "#1b9e77", "noisy_or": "#d95f02", "family_call": "#e7298a"}
+METHOD_COLOUR = {"paper": "#444444", "conventional": "#E69F00", "noisy_or": "#56B4E9", "family_call": "#0072B2"}
 out = snakemake.output
 os.makedirs(os.path.dirname(out.family_calls), exist_ok=True)
 
@@ -230,7 +230,7 @@ print(metrics.to_string(index=False))
 ### 1. Family x sample matrix per method (as Figure 4 of the study)
 ###
 
-COLOURS = {"TP": "#1b9e77", "FN": "#d73027", "FP": "#fc8d59", "TN": "#f2f2f2"}
+COLOURS = {"TP": "#0072B2", "FN": "#56B4E9", "FP": "#E69F00", "TN": "#f2f2f2"}
 active = [f for f in families if calls.loc[calls["Family"] == f, ["truth", *METHODS]].any().any()]
 active = active or families
 # samples on the x-axis, or on the y-axis when the three panels would get too wide (many samples)
@@ -319,15 +319,15 @@ grid = np.linspace(0, 1, 201)
 sens = [((calls["max_posterior"] >= t) & calls["truth"]).sum() / max(calls["truth"].sum(), 1) for t in grid]
 spec = [((calls["max_posterior"] < t) & ~calls["truth"]).sum() / max((~calls["truth"]).sum(), 1) for t in grid]
 fig, ax = plt.subplots(figsize=(7, 4))
-ax.plot(grid, sens, color="#d95f02", label="Noisy-OR sensitivity")
-ax.plot(grid, spec, color="#d95f02", linestyle="--", label="Noisy-OR specificity")
+ax.plot(grid, sens, color="#E69F00", label="Noisy-OR sensitivity")
+ax.plot(grid, spec, color="#E69F00", linestyle="--", label="Noisy-OR specificity")
 # family call: family posterior over the threshold, coherence rule fixed
 coh = calls["coherent_peptides"] >= int(fam_settings["min_coherent_peptides"])
 fsens = [((calls["family_posterior"] >= t) & coh & calls["truth"]).sum() / max(calls["truth"].sum(), 1) for t in grid]
 fspec = [(~((calls["family_posterior"] >= t) & coh) & ~calls["truth"]).sum() / max((~calls["truth"]).sum(), 1) for t in grid]
 ax.plot(grid, fsens, color=METHOD_COLOUR["family_call"], label="Noisy-OR family sensitivity")
 ax.plot(grid, fspec, color=METHOD_COLOUR["family_call"], linestyle="--", label="Noisy-OR family specificity")
-for m, colour in [("conventional", "#1b9e77"), ("paper", "#7570b3")]:
+for m, colour in [("conventional", "#0072B2"), ("paper", "#444444")]:
     r = metrics[metrics["method"] == m].iloc[0]
     ax.axhline(r["sensitivity"], color=colour, linewidth=1, label=f"{METHOD_LABEL[m]} sensitivity")
     ax.axhline(r["specificity"], color=colour, linewidth=1, linestyle="--", label=f"{METHOD_LABEL[m]} specificity")
@@ -350,7 +350,7 @@ in_graph = calls[calls["proteins_in_graph"] > 0]
 for x, (present, label) in enumerate([(True, "present (PCR)"), (False, "absent (PCR)")]):
     d = in_graph[in_graph["truth"] == present]
     ax1.scatter(x + rng.uniform(-0.15, 0.15, len(d)), d["max_posterior"], s=22, alpha=0.8,
-                color="#1b9e77" if present else "#d73027")
+                color="#0072B2" if present else "#E69F00")
     fps = d[d["max_posterior"] >= threshold].sort_values("max_posterior", ascending=False) if not present else d.iloc[0:0]
     for k, (_, r) in enumerate(fps.iterrows()):
         # labels stacked downwards, so false positives at the same posterior stay readable
@@ -371,7 +371,7 @@ if isoform_rows:
         others = d[~d["is_truth"]]
         ax2.scatter(others["Posterior_Probability"], y + rng.uniform(-0.25, 0.25, len(others)), s=6, color="#999999", alpha=0.5)
         t = d[d["is_truth"]]
-        ax2.scatter(t["Posterior_Probability"], [y] * len(t), s=60, color="#d95f02", edgecolor="black", zorder=3)
+        ax2.scatter(t["Posterior_Probability"], [y] * len(t), s=60, color="#E69F00", edgecolor="black", zorder=3)
     ax2.set_yticks(range(len(keys))); ax2.set_yticklabels([f"{v} ({s})" for s, v in keys], fontsize=7)
     ax2.set_xlim(-0.03, 1.03); ax2.invert_yaxis()
     ax2.set_xlabel("Posterior probability")
@@ -441,7 +441,7 @@ else:
     fig, (ax_bar, ax_dots) = plt.subplots(2, 1, figsize=(max(5, 0.7 * len(combos) + 2.5), 4.2),
                                           gridspec_kw={"height_ratios": [2, 1.1]}, sharex=True)
     x = np.arange(len(combos))
-    colour = ["#1b9e77" if c[0] else "#d73027" for c in combos.index]   # with or without PCR support
+    colour = ["#0072B2" if c[0] else "#E69F00" for c in combos.index]   # with or without PCR support
     ax_bar.bar(x, combos.to_numpy(), color=colour)
     for xi, v in zip(x, combos.to_numpy()):
         ax_bar.text(xi, v, str(v), ha="center", va="bottom", fontsize=7)
@@ -473,7 +473,7 @@ else:
 fig, ax = plt.subplots(figsize=(6.5, 4.5))
 rng7 = np.random.default_rng(7)
 d = calls[calls["proteins_in_graph"] > 0]
-for present, colour, label in [(True, "#1b9e77", "present (PCR/NGS)"), (False, "#d73027", "absent (PCR/NGS)")]:
+for present, colour, label in [(True, "#0072B2", "present (PCR/NGS)"), (False, "#E69F00", "absent (PCR/NGS)")]:
     e = d[d["truth"] == present]
     ax.scatter(e["family_peptides"] + rng7.uniform(-0.2, 0.2, len(e)), e["max_posterior"] + rng7.uniform(-0.01, 0.01, len(e)),
                s=24, alpha=0.75, color=colour, label=label)

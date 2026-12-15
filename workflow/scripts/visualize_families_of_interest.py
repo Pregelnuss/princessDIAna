@@ -207,9 +207,9 @@ else:
     n_rows = int(np.ceil(len(labels_present) / n_cols))
     height = max(2.5, 0.35 * len(samples) + 1.2)
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(5 * n_cols, height * n_rows), squeeze=False)
-    parts = [("Peptides_Unique_To_One_Protein", "unique to one protein", "#1b9e77"),
-             ("Peptides_Shared_Within_Family", "shared within the family only", "#7570b3"),
-             ("Peptides_Shared_Outside_Family", "shared with proteins outside the family", "#d95f02")]
+    parts = [("Peptides_Unique_To_One_Protein", "unique to one protein", "#0072B2"),
+             ("Peptides_Shared_Within_Family", "shared within the family only", "#444444"),
+             ("Peptides_Shared_Outside_Family", "shared with proteins outside the family", "#E69F00")]
     for ax, label in zip(axes.flat, labels_present):
         d = (detections[detections["Family_Group"] == label]
              .assign(Column=lambda x: [sample_label(s, sp) for s, sp in zip(x["Sample_ID"], x["Species"])])
@@ -394,13 +394,13 @@ for row in detections[detections["Proteins_In_Graph"] > 0].itertuples(index=Fals
         placed.append((a, b, kind, lane))
     n_lanes = max(1, len(lanes))
     fig, ax = plt.subplots(figsize=(12, 1.8 + 0.18 * n_lanes))
-    colours = {"unique": "#1b9e77", "within": "#7570b3", "outside": "#d95f02"}
+    colours = {"unique": "#0072B2", "within": "#444444", "outside": "#E69F00"}
     for a, b, kind, lane in placed:
         ax.barh(-lane, b - a, left=a, height=0.7, color=colours[kind])
     ax.vlines(sorted(var_other), 1.3, 2.0, color="#999999", linewidth=1)
-    ax.vlines(sorted(var_tied), 2.3, 3.0, color="#d73027", linewidth=1.2)
+    ax.vlines(sorted(var_tied), 2.3, 3.0, color="#0072B2", linewidth=1.2)
     for x in sorted(var_tied & covered):
-        ax.axvline(x, color="#d73027", linewidth=0.5, alpha=0.4, ymax=0.85)
+        ax.axvline(x, color="#0072B2", linewidth=0.5, alpha=0.4, ymax=0.85)
     ax.set_yticks([2.65, 1.65]); ax.set_yticklabels([f"differs in tied isoforms ({len(tied)})",
                                                      f"differs in other members ({len(others)})"], fontsize=8)
     ax.set_xlim(0, len(ref)); ax.set_ylim(-n_lanes, 3.3)

@@ -83,10 +83,10 @@ CALL_COLUMNS = ["Sample_ID", "Species", "Family", "Called_Genes", "Variant_Statu
                 "AST_Reasoning"]
 ORIGINS = ["likely acquired", "mixed", "likely chromosomal", "chromosomal"]
 GUESSES = ["candidate", "consistent, explained", "no phenotype", "not testable", "no AST"]
-GUESS_COLOURS = {"candidate": "#c0392b", "consistent, explained": "#2e86c1", "no phenotype": "#95a5a6",
+GUESS_COLOURS = {"candidate": "#E69F00", "consistent, explained": "#0072B2", "no phenotype": "#999999",
                  "not testable": "#d5dbdb", "no AST": "#f2f3f4"}
-ORIGIN_COLOURS = {"likely acquired": "#bb8fce", "mixed": "#f5b041", "likely chromosomal": "#76d7c4",
-                  "chromosomal": "#148f77"}
+ORIGIN_COLOURS = {"likely acquired": "#0072B2", "mixed": "#56B4E9", "likely chromosomal": "#999999",
+                  "chromosomal": "#444444"}
 
 
 ###

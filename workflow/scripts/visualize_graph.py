@@ -26,7 +26,7 @@ samples = sorted(edges)
 threshold = float(snakemake.params.threshold)
 
 BINS = [(1, 1, "1"), (2, 2, "2"), (3, 5, "3-5"), (6, 20, "6-20"), (21, 10**9, ">20")]
-SOURCES = {"proteome": "#1b9e77", "CARD": "#d95f02", "cRAP": "#7570b3"}
+SOURCES = {"proteome": "#0072B2", "CARD": "#E69F00", "cRAP": "#444444"}
 
 
 def source(report):
@@ -78,7 +78,7 @@ ax = axes[1]
 for k, s in enumerate(samples):
     sizes = np.array(components[s])
     ax.scatter(sizes, np.full(len(sizes), k) + np.random.default_rng(k).uniform(-0.25, 0.25, len(sizes)),
-               s=8, alpha=0.5, color="#555555")
+               s=8, alpha=0.5, color="#444444")
 ax.set_xscale("log")
 ax.set_yticks(range(len(samples))); ax.set_yticklabels(samples)
 ax.invert_yaxis()

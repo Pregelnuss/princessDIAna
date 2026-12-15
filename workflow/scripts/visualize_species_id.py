@@ -59,7 +59,7 @@ for ax, method in zip(axes[0], methods):
     d = summary[summary["method"] == method].set_index("sample").reindex(samples)
     y = np.arange(len(samples))
     ax.barh(y, d["specific_peptides"].fillna(0).clip(lower=0.8),
-            color=np.where(d["confident"].fillna(False), "#1b9e77", "#fc8d59"), height=0.6)
+            color=np.where(d["confident"].fillna(False), "#0072B2", "#E69F00"), height=0.6)
     ax.scatter(d["second_specific_peptides"].fillna(0).clip(lower=0.8), y, marker="|", s=160, color="black",
                zorder=3, label="runner-up")
     for yi, (_, r) in zip(y, d.iterrows()):
@@ -77,7 +77,7 @@ for ax, method in zip(axes[0], methods):
     ax.set_title(f"{method}", fontsize=10)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
-handles = [plt.Rectangle((0, 0), 1, 1, color="#1b9e77"), plt.Rectangle((0, 0), 1, 1, color="#fc8d59"),
+handles = [plt.Rectangle((0, 0), 1, 1, color="#0072B2"), plt.Rectangle((0, 0), 1, 1, color="#E69F00"),
            plt.Line2D([], [], color="black", marker="|", linestyle="", markersize=12)]
 fig.legend(handles, ["confident", "not confident (min_specific_peptides / min_fraction)", "runner-up taxon"],
            loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, -0.02), fontsize=8)
@@ -100,7 +100,7 @@ if "agreement" not in out.keys():
 
 tax = Taxonomy(snakemake.input.nodes, snakemake.input.names, snakemake.input.merged)
 summary["agree"] = summary["agrees_with_metadata"].str.lower().map({"true": True, "false": False})
-colours = {True: "#1b9e77", False: "#d73027"}
+colours = {True: "#0072B2", False: "#E69F00"}
 fig, ax = plt.subplots(figsize=(3.2 * (len(methods) + 1) + 1, max(2.5, 0.32 * len(samples) + 1.6)))
 for i, s in enumerate(samples):
     meta = summary.loc[summary["sample"] == s, "metadata_name"].iloc[0] or "(not in metadata)"
@@ -176,7 +176,7 @@ for ax, r in zip(axes.flat, table.itertuples(index=False)):
     is_meta = t["taxid"].map(lambda x: tax.related(x, r.metadata_taxid))
     show = pd.concat([t.head(TOP), t[is_meta & (t["rank_pos"] > TOP)].head(2)])
     meta_flag = show["taxid"].map(lambda x: tax.related(x, r.metadata_taxid))
-    colour = np.where(show["taxid"] == r.inferred_taxid, "#d73027", np.where(meta_flag, "#1b9e77", "#bbbbbb"))
+    colour = np.where(show["taxid"] == r.inferred_taxid, "#E69F00", np.where(meta_flag, "#0072B2", "#bbbbbb"))
     y = np.arange(len(show))
     ax.barh(y, show["specific_peptides"].clip(lower=0.8), color=colour)
     ax.set_yticks(y)
@@ -193,7 +193,7 @@ for ax, r in zip(axes.flat, table.itertuples(index=False)):
         ax.spines[side].set_visible(False)
 for ax in list(axes.flat)[n:]:
     ax.axis("off")
-handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in ["#d73027", "#1b9e77", "#bbbbbb"]]
+handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in ["#E69F00", "#0072B2", "#bbbbbb"]]
 fig.legend(handles, ["inferred taxon", "metadata taxon (or within its lineage)", "other taxa"], loc="lower center",
            ncol=3, frameon=False, bbox_to_anchor=(0.5, -0.02), fontsize=8)
 fig.suptitle("Samples whose Aim 1 species disagrees with the metadata: top taxa by species-specific peptides",
