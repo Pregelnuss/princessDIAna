@@ -8,6 +8,10 @@ Run from the princessDIAna root on the HPC, inside the pipeline's conda env (nee
 
 Output: one long table (sample, stage, metric, value, source). Missing files give value "NA",
 so the script never stops halfway. Paths follow config/config.yaml (data_dir, results_dir).
+
+Can this be done in a nicer way? Sure. 
+
+Did it get the results needed in a crunch? Also sure.
 """
 import os
 import re
@@ -15,6 +19,8 @@ import sys
 import glob
 
 import pandas as pd
+
+# The species-identification results were the same for diaUmpire (longer CPU clock time) so it was completely scratched from evaluation and it is discondinued anyway.
 
 DATA = "resources/data"
 RES = "results"

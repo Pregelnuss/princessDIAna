@@ -1,3 +1,5 @@
+# TODO: add option for the user to provide the binary just in case licensing changes.
+
 import os
 
 rule download_diann_binary:

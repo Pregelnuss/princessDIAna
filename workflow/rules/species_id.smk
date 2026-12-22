@@ -13,10 +13,12 @@ DIAUMPIRE_JAR = os.path.join(RESULTS, "bin", f"DIA_Umpire_SE-{config['tools']['d
 PEP_SPLIT_SCRIPT = os.path.join(RESULTS, "bin", "msfragger_pep_split.py")
 TAXDUMP = os.path.join(RESULTS, "dbs/taxdump")
 
+# This could have been done cleaner but okay
+
 wildcard_constraints:
     method="diaumpire|msfragger_dia|diatracer"
 
-
+# When on HPC in theory no problem if enough mem is allocated, locally it's tougher.
 def java_mem_mb(xmx):
     """Memory to request for a Java job from its heap setting ("10G -XX:+UseSerialGC" -> 10G + 25%)."""
     heap = xmx.split()[0].upper()

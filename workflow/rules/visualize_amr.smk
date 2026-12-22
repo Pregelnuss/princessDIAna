@@ -1,3 +1,7 @@
+# Visualisations for the report
+# TODO: separate general visualisations from the explicit dataset used for the thesis
+
+
 import re
 
 VIS = os.path.join(config["results_dir"], "visualizations")

@@ -1,4 +1,9 @@
 import os
+# On the HPC, proxies sometimes do things to forbid downloads, check http vs https, check if computing node has internet access, check if sites are blacklisted or ask for them to be whitelisted
+# good luck
+
+
+
 
 # Downloads of the databases that go into every targeted database (Aim 2): cRAP and CARD.
 # The proteome of the identified species is fetched by fetch_reference_proteome (species_id.smk).

@@ -31,7 +31,9 @@ metadata:
 
 # Every targeted database (Aim 2) = UniProt proteome of the sample's species + CARD + cRAP
 # (the species' TaxID comes from the metadata or Aim 1, see SPECIES IDENTIFICATION below)
-
+# 
+#
+#
 # cRAP
 crap:
     url: "ftp://ftp.thegpm.org/fasta/cRAP/crap.fasta"
@@ -82,10 +84,11 @@ inference:
   # Proteins with exactly the same identified peptides are one node in the graph and get one posterior:
   # the probability that at least one of them is present (Group_Size in the reports). Without grouping
   # the posterior is split over e.g. ~20 identical CTX-M isoforms and none reaches the threshold.
+  # this was terrible 
   group_indistinguishable: true
   # Noisy-OR implementation:
   #   "bp"     -> loopy belief propagation with cavity messages and damping (run_noisy_or_bp.py)
-  #   "legacy" -> the first implementation (run_noisy_or_inference.py): counts the prior once per peptide
+  #   "legacy" -> the first implementation (run_noisy_or_inference.py): counts the prior once per peptide THIS CAN GO IN THE MAIN BRANCH THEN
   #               and sends proteins their own messages back, posteriors follow the peptide count
   noisy_or: "bp"
   prior: 0.01                     # prior probability that a protein of the database is present
@@ -101,7 +104,7 @@ inference:
   # with a variant-specific peptide (see workflow/scripts/amr_families.py). Threshold: posterior_threshold.
   family_calls:
     confident_pep: 0.01           # a peptide counts as confident up to this DIA-NN PEP
-    min_coherent_peptides: 3      # confident peptides on a single protein of the family (cf. the study: >= 3)
+    min_coherent_peptides: 3      # confident peptides on a single protein of the family (cf. the study: >= 3), it was previouly 5
     homolog_min_peptides: 3       # a proteome protein counts as a copy/homolog of a CARD family with at least
     homolog_min_shared: 0.8       # this many peptides, of which this share also belong to the family's CARD proteins
     # CARD catch-all buckets (part of the family name): members span several subfamilies, so a peptide they
@@ -213,7 +216,7 @@ reports:
     subset_peptide_evidence: true
     subset_abundance: true
     subset_detections: true
-
+      # TODO clean up those becuase half of them sucks
 ###
 ### EVALUATION AGAINST THE ORIGINAL STUDY (Aim 3)
 ###

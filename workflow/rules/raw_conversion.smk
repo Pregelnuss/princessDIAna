@@ -1,3 +1,5 @@
+# Only needed for .raw files, .d is used as is.
+
 rule thermoraw:
 	input:
 		raw = os.path.join(config["data_dir"], "{sample}.raw")
