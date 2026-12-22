@@ -1,4 +1,9 @@
 # princessDIAna
+BRANCHES:
+- thesis (all tools, adapted to the evaluated dataset used, some legacy code)
+- dev (work in progress, will be merged into main after the code is separated from the dataset completely and can be used fully for .d data as well)
+- main (should work and not break for no reason)
+
 
 Prerequisites: 
 1) Snakemake installed in a fresh Conda environment.
